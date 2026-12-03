@@ -47,16 +47,24 @@ jobs:
       - uses: actions/checkout@v7
       # GITHUB_ENV takes only KEY=VALUE lines, so leave out the file's comments.
       - name: Read pinned toolchain
-        run: grep -E '^[A-Z_]+=' tools/toolchain.env >> "$GITHUB_ENV"
+        run: grep -E '^[A-Z][A-Z0-9_]*=' tools/toolchain.env >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.NIGHTLY }}
           components: rust-src
-      # Its newest release (v2.2.1) still targets Node 20, so this step carries a deprecation
-      # warning until setup-zig moves to Node 24.
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ env.ZIG_VERSION }}
+      # Zig comes from the Zig project's `ziglang` wheel on PyPI, hash-pinned in toolchain.env.
+      # cargo-zigbuild runs `python3 -m ziglang` before looking for a `zig` binary, so pointing it
+      # at the venv's Python is all it needs.
+      - name: Install Zig (PyPI ziglang wheel)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          echo "ziglang==$ZIG_VERSION --hash=sha256:$ZIG_WHEEL_SHA256" > "$RUNNER_TEMP/zig-requirements.txt"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet --only-binary=:all: --require-hashes \
+            -r "$RUNNER_TEMP/zig-requirements.txt"
+          version=$("$RUNNER_TEMP/zig/bin/python3" -m ziglang version)
+          echo "zig $version"
+          test "$version" = "$ZIG_VERSION"
+          echo "CARGO_ZIGBUILD_PYTHON_PATH=$RUNNER_TEMP/zig/bin/python3" >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild

@@ -35,7 +35,10 @@ The Pager is an MT7628 (MIPS 24KEc, 32-bit little-endian) running OpenWrt on mus
 
 - the nightly `tools/toolchain.env` pins (`NIGHTLY`), with `rust-src`, to build the standard
   library;
-- the Zig version it pins (`ZIG_VERSION`) and `cargo-zigbuild`, as the C compiler and linker.
+- the Zig version it pins (`ZIG_VERSION`) and `cargo-zigbuild`, as the C compiler and linker. Any
+  install of that version works: a `zig` on `PATH`, or the Zig project's `ziglang` wheel from PyPI,
+  which CI uses (hash-pinned as `ZIG_WHEEL_SHA256`). cargo-zigbuild tries `python3 -m ziglang`
+  before `zig`, so a stray `ziglang` in your Python wins over the `zig` on `PATH`.
 
 `tools/toolchain.env` is the one place the versions live, and CI reads it too. Source it, so a bump
 there needs no change here:
