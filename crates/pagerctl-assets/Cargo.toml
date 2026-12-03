@@ -1,0 +1,22 @@
+[package]
+name = "pagerctl-assets"
+version = "0.1.0"
+description = "Host-side asset builder for pagerctl-rs: a port of pagerctl.py's tools/build_assets.py"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+# The system FreeType, found by pkg-config: it must be 2.14 or newer (checked at run time).
+freetype-rs = "0.38.0"
+# The formats Pillow opens that have pure-Rust decoders: build_assets.py takes any image Pillow
+# can read, whatever its extension.
+image = { version = "0.25.10", default-features = false, features = [
+    "bmp", "dds", "gif", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp",
+] }
+png = "0.18.1"
+pagerctl = { path = "../pagerctl", features = ["encode"] }
+serde_json = "1.0.154"

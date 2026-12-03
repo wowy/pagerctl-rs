@@ -8,6 +8,8 @@ pub mod backend;
 pub mod color;
 mod draw;
 pub mod font;
+#[cfg(feature = "encode")]
+pub mod formats;
 pub mod geom;
 mod hw;
 pub mod image;

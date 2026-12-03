@@ -6,12 +6,17 @@ on:
   pull_request:
 
 # No job sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
+#
+# Jobs that build pagerctl-assets run on Ubuntu 26.04 for its FreeType (2.14.2): the asset
+# builder links the system library, and atlases need 2.14 or newer to match upstream's.
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
+      - name: Install FreeType
+        run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -20,7 +25,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       # Same sibling layout as a local checkout: pagerctl-rs/ next to pagerctl.py/.
       - uses: actions/checkout@v7
@@ -34,11 +39,45 @@ jobs:
           repository: pineapple-pager-projects/pagerctl.py
           ref: ${{ steps.upstream.outputs.rev }}
           path: pagerctl.py
+      - name: Install FreeType
+        run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: pagerctl-rs
       - run: cargo test --workspace
+        working-directory: pagerctl-rs
+
+  # pagerctl-assets against upstream's tools/build_assets.py on synthetic images and themes:
+  # every .r565, .nbg and .nspr must be byte-identical. (Atlases are compared with upstream's
+  # committed ones by the test job.)
+  assets-parity:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pagerctl-rs
+      - name: Read pinned upstream revision
+        id: upstream
+        run: echo "rev=$(cat pagerctl-rs/tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: pineapple-pager-projects/pagerctl.py
+          ref: ${{ steps.upstream.outputs.rev }}
+          path: pagerctl.py
+      - name: Install FreeType
+        run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
+      - name: Install Pillow and numpy
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install --quiet --only-binary=:all: pillow==13.0.0 numpy==2.5.5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pagerctl-rs
+      - run: cargo build --release -p pagerctl-assets
+        working-directory: pagerctl-rs
+      - run: '"$RUNNER_TEMP/py/bin/python" -I tools/parity/assets_parity.py target/release/pagerctl-assets'
         working-directory: pagerctl-rs
 
   device:
