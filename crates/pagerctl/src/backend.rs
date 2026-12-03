@@ -1,6 +1,7 @@
 //! Where frames, firmware commands and (later) sysfs writes go.
 
 use std::io;
+use std::os::fd::OwnedFd;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::FRAME_SIZE;
@@ -13,12 +14,19 @@ pub trait Backend {
     /// Runs a firmware command such as `UI_TAKEOVER`, returning its exit status, or -1 when it
     /// could not run (pagerctl.py's `_run`).
     fn run_cmd(&mut self, argv: &[&str]) -> i32;
+
+    /// Opens the button input: a source of raw 16-byte evdev events, read on a thread. `None`
+    /// means no input, as when pagerctl.py cannot open `/dev/input/event0` or runs fake.
+    fn open_input(&mut self) -> Option<OwnedFd> {
+        None
+    }
 }
 
 /// An in-memory backend for host tests, like pagerctl.py's `PAGERCTL_FAKE=1`.
 ///
 /// Clones share state, so a test can keep one clone and inspect what the `Pager` did with the
 /// other. Commands are recorded and report success, as pagerctl.py's fake `_run` returns 0.
+/// There is no input unless [`set_input`](Self::set_input) supplies some.
 #[derive(Debug, Clone, Default)]
 pub struct FakeBackend {
     state: Arc<Mutex<FakeState>>,
@@ -28,6 +36,7 @@ pub struct FakeBackend {
 struct FakeState {
     surface: Vec<u8>,
     commands: Vec<Vec<String>>,
+    input: Option<OwnedFd>,
 }
 
 impl Default for FakeState {
@@ -35,6 +44,7 @@ impl Default for FakeState {
         Self {
             surface: vec![0; FRAME_SIZE],
             commands: Vec::new(),
+            input: None,
         }
     }
 }
@@ -58,6 +68,12 @@ impl FakeBackend {
     pub fn commands(&self) -> Vec<Vec<String>> {
         self.state().commands.clone()
     }
+
+    /// Gives the next `Pager` made on this backend an input source, such as the read end of a
+    /// pipe that a test writes raw evdev events to.
+    pub fn set_input(&self, source: impl Into<OwnedFd>) {
+        self.state().input = Some(source.into());
+    }
 }
 
 impl Backend for FakeBackend {
@@ -76,5 +92,9 @@ impl Backend for FakeBackend {
         let argv = argv.iter().map(|a| a.to_string()).collect();
         self.state().commands.push(argv);
         0
+    }
+
+    fn open_input(&mut self) -> Option<OwnedFd> {
+        self.state().input.take()
     }
 }
