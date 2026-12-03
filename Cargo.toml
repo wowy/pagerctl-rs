@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pagerctl", "crates/mips-smoke"]
+members = ["crates/pagerctl", "crates/pagerctl-demo", "crates/mips-smoke"]
 
 [workspace.package]
 edition = "2024"
