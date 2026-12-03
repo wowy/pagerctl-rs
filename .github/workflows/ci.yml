@@ -133,15 +133,17 @@ jobs:
           repository: pineapple-pager-projects/pagerctl.py
           ref: ${{ steps.upstream.outputs.rev }}
           path: upstream-pagerctl.py
+      # Packaged outside target/: rust-cache saves target/, pruned, and a partial payload restored
+      # by a later run would make package-payload.sh refuse to replace it.
       - name: Package the demo payload
         env:
           PAGERCTL_PY_REPO: ${{ github.workspace }}/upstream-pagerctl.py
-        run: tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" target/payload/pagerctl-rs
+        run: tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" "$RUNNER_TEMP/payload/pagerctl-rs"
       # Every wait for a button returns at once when input has ended, so in fake mode the demo
       # runs all eight sections unattended, with the payload's fonts and image.
       - name: Run the packaged demo in fake mode under qemu-mipsel (24KEc)
         shell: bash
-        working-directory: target/payload/pagerctl-rs
+        working-directory: ${{ runner.temp }}/payload/pagerctl-rs
         env:
           PAGERCTL_FAKE: "1"
           QEMU_CPU: 24KEc
@@ -150,8 +152,8 @@ jobs:
           grep -qx 'Done!' "$RUNNER_TEMP/demo.log"
       # A tarball, because artifact zips drop the executable bit.
       - name: Archive the payload
-        run: tar -C target/payload -czf target/pagerctl-rs-payload.tar.gz pagerctl-rs
+        run: tar -C "$RUNNER_TEMP/payload" -czf "$RUNNER_TEMP/pagerctl-rs-payload.tar.gz" pagerctl-rs
       - uses: actions/upload-artifact@v7
         with:
           name: pagerctl-rs-payload-${{ env.MIPS_TARGET }}
-          path: target/pagerctl-rs-payload.tar.gz
+          path: ${{ runner.temp }}/pagerctl-rs-payload.tar.gz
