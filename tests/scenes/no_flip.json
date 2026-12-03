@@ -1,0 +1,6 @@
+{
+  "description": "Drawing without flip() leaves the surface untouched (all zeros).",
+  "ops": [
+    ["clear", [65535]]
+  ]
+}

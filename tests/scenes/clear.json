@@ -1,0 +1,7 @@
+{
+  "description": "Clear at the default 270° rotation. 0x1234 has distinct bytes, so byte order shows.",
+  "ops": [
+    ["clear", [4660]],
+    ["flip", []]
+  ]
+}

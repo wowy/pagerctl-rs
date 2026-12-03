@@ -1,0 +1,8 @@
+{
+  "description": "Clear at 0° with a color above 16 bits: pagerctl.py keeps the low 16 (0xF81F).",
+  "ops": [
+    ["set_rotation", [0]],
+    ["clear", [129055]],
+    ["flip", []]
+  ]
+}

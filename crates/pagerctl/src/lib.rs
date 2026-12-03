@@ -4,4 +4,20 @@
 //! Python library is the reference implementation: this crate aims for the same pixels and the
 //! same side effects, behind an idiomatic Rust API.
 
+pub mod backend;
+pub mod color;
+pub mod geom;
 pub mod input;
+mod pager;
+
+pub use backend::{Backend, FakeBackend};
+pub use color::Color;
+pub use geom::Rotation;
+pub use pager::{Config, Pager};
+
+/// Width of the panel in native pixels (the framebuffer's row length).
+pub const NATIVE_WIDTH: usize = 222;
+/// Height of the panel in native pixels (the framebuffer's row count).
+pub const NATIVE_HEIGHT: usize = 480;
+/// Size in bytes of one native RGB565 frame, as written to `/dev/fb0`.
+pub const FRAME_SIZE: usize = NATIVE_WIDTH * NATIVE_HEIGHT * 2;
