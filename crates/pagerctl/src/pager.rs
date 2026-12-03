@@ -1,12 +1,13 @@
-//! The [`Pager`] handle: back buffer, frame flip and the UI takeover lifecycle.
+//! The [`Pager`] handle: back buffer, frame flip and the session lifecycle.
 
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, DeviceBackend, FakeBackend};
 use crate::color::Color;
 use crate::geom::Rotation;
 use crate::input::{ButtonState, Buttons, Event, Input};
+use crate::rand::Rng;
 use crate::text::DefaultFont;
 use crate::{FRAME_SIZE, NATIVE_HEIGHT, NATIVE_WIDTH};
 
@@ -16,15 +17,42 @@ pub struct Config {
     /// The launcher already holds `UI_TAKEOVER` for the whole session, so the `Pager` neither
     /// takes it nor releases it (`PAGERCTL_EXTERNAL_TAKEOVER`).
     pub external_takeover: bool,
+    /// Run off-device: [`Pager::open`] uses a [`FakeBackend`] (`PAGERCTL_FAKE`).
+    pub fake: bool,
 }
 
 impl Config {
-    /// Reads `PAGERCTL_EXTERNAL_TAKEOVER`: set and non-empty means true, as in pagerctl.py.
+    /// Reads `PAGERCTL_EXTERNAL_TAKEOVER` and `PAGERCTL_FAKE`: set and non-empty means true, as
+    /// in pagerctl.py.
     pub fn from_env() -> Self {
+        let flag = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
         Self {
-            external_takeover: std::env::var_os("PAGERCTL_EXTERNAL_TAKEOVER")
-                .is_some_and(|v| !v.is_empty()),
+            external_takeover: flag("PAGERCTL_EXTERNAL_TAKEOVER"),
+            fake: flag("PAGERCTL_FAKE"),
         }
+    }
+}
+
+/// The backend [`Pager::open`] picks: the device, or a fake one.
+pub type AnyBackend = Box<dyn Backend + Send + Sync>;
+
+impl Pager<AnyBackend> {
+    /// Starts a session as pagerctl.py's `Pager().init()` does, configured from the environment
+    /// ([`Config::from_env`]): on the device, or on a [`FakeBackend`] with `PAGERCTL_FAKE` set.
+    ///
+    /// Fails if the display cannot be opened, after giving back the UI takeover.
+    pub fn open() -> io::Result<Self> {
+        Self::open_with(Config::from_env())
+    }
+
+    /// [`open`](Self::open) with the given configuration.
+    pub fn open_with(config: Config) -> io::Result<Self> {
+        let backend: AnyBackend = if config.fake {
+            Box::new(FakeBackend::new())
+        } else {
+            Box::new(DeviceBackend::new())
+        };
+        Self::with_backend(backend, config)
     }
 }
 
@@ -33,7 +61,7 @@ impl Config {
 /// Drawing goes to a native back buffer; [`flip`](Self::flip) shows it. Dropping the handle
 /// releases the UI takeover, as pagerctl.py's `cleanup()` does.
 pub struct Pager<B: Backend> {
-    backend: B,
+    pub(crate) backend: B,
     /// Native 222×480 back buffer, row-major.
     pub(crate) back: Vec<u16>,
     /// Scratch space for the frame [`flip`](Self::flip) writes.
@@ -42,21 +70,31 @@ pub struct Pager<B: Backend> {
     own_takeover: bool,
     pub(crate) default_font: DefaultFont,
     input: Input,
+    pub(crate) rng: Rng,
 }
 
 impl<B: Backend> Pager<B> {
     /// Starts a session on `backend`: takes over the UI unless `config` says the launcher holds
     /// it, starts at 270° with a black back buffer, and starts reading buttons if the backend
     /// has input.
-    pub fn with_backend(mut backend: B, config: Config) -> Self {
+    ///
+    /// Fails if the display cannot be opened, after giving back the takeover, as pagerctl.py's
+    /// `init()` does. `config.fake` is not used: the backend is given.
+    pub fn with_backend(mut backend: B, config: Config) -> io::Result<Self> {
         // Ticks count from here, before the takeover, as pagerctl.py's start in __init__.
         let start = Instant::now();
         let own_takeover = !config.external_takeover;
         if own_takeover {
             backend.run_cmd(&["UI_TAKEOVER"]);
         }
+        if let Err(e) = backend.open_display() {
+            if own_takeover {
+                backend.run_cmd(&["UI_RELEASE"]);
+            }
+            return Err(e);
+        }
         let input = Input::new(start, backend.open_input());
-        Self {
+        Ok(Self {
             backend,
             back: vec![0; NATIVE_WIDTH * NATIVE_HEIGHT],
             frame: Vec::with_capacity(FRAME_SIZE),
@@ -64,7 +102,8 @@ impl<B: Backend> Pager<B> {
             own_takeover,
             default_font: DefaultFont::default(),
             input,
-        }
+            rng: Rng::default(),
+        })
     }
 
     /// Milliseconds since the `Pager` started (pagerctl.py's `get_ticks`).
@@ -156,8 +195,9 @@ impl<B: Backend> Pager<B> {
 
 impl<B: Backend> Drop for Pager<B> {
     fn drop(&mut self) {
-        // As pagerctl.py's cleanup(): stop input, then release the UI.
+        // As pagerctl.py's cleanup(): stop input, close the display, then release the UI.
         self.input.stop();
+        self.backend.close_display();
         if self.own_takeover {
             self.backend.run_cmd(&["UI_RELEASE"]);
         }
@@ -181,7 +221,7 @@ mod tests {
         let fake = FakeBackend::new();
         let (rx, mut tx) = std::io::pipe().unwrap();
         fake.set_input(rx);
-        let p = Pager::with_backend(fake.clone(), Config::default());
+        let p = Pager::with_backend(fake.clone(), Config::default()).unwrap();
         let mut press = [0u8; 16];
         press[8] = 1; // EV_KEY
         press[10..12].copy_from_slice(&305u16.to_le_bytes()); // BTN_A
@@ -197,7 +237,7 @@ mod tests {
 
     #[test]
     fn without_input_wait_button_returns_at_once() {
-        let p = Pager::with_backend(FakeBackend::new(), Config::default());
+        let p = Pager::with_backend(FakeBackend::new(), Config::default()).unwrap();
         assert_eq!(p.wait_button(), Buttons::empty());
         assert_eq!(p.poll_input(), ButtonState::default());
     }
@@ -205,7 +245,7 @@ mod tests {
     #[test]
     fn takeover_and_release() {
         let fake = FakeBackend::new();
-        drop(Pager::with_backend(fake.clone(), Config::default()));
+        drop(Pager::with_backend(fake.clone(), Config::default()).unwrap());
         assert_eq!(fake.commands(), [["UI_TAKEOVER"], ["UI_RELEASE"]]);
     }
 
@@ -214,15 +254,72 @@ mod tests {
         let fake = FakeBackend::new();
         let config = Config {
             external_takeover: true,
+            ..Config::default()
         };
-        drop(Pager::with_backend(fake.clone(), config));
+        drop(Pager::with_backend(fake.clone(), config).unwrap());
         assert!(fake.commands().is_empty());
+    }
+
+    /// A backend whose display will not open.
+    struct NoDisplay(FakeBackend);
+
+    impl Backend for NoDisplay {
+        fn open_display(&mut self) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::NotFound, "no fb0"))
+        }
+        fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
+            self.0.write_frame(frame)
+        }
+        fn run_cmd(&mut self, argv: &[&str]) -> i32 {
+            self.0.run_cmd(argv)
+        }
+        fn write_sys(&mut self, path: &str, value: &str) -> io::Result<()> {
+            self.0.write_sys(path, value)
+        }
+        fn read_sys(&mut self, path: &str) -> io::Result<String> {
+            self.0.read_sys(path)
+        }
+        fn list_sys(&mut self, dir: &str) -> io::Result<Vec<String>> {
+            self.0.list_sys(dir)
+        }
+    }
+
+    #[test]
+    fn a_display_that_will_not_open_gives_back_the_takeover() {
+        let fake = FakeBackend::new();
+        let err = Pager::with_backend(NoDisplay(fake.clone()), Config::default())
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fake.commands(), [["UI_TAKEOVER"], ["UI_RELEASE"]]);
+
+        let fake = FakeBackend::new();
+        let config = Config {
+            external_takeover: true,
+            ..Config::default()
+        };
+        assert!(Pager::with_backend(NoDisplay(fake.clone()), config).is_err());
+        assert!(fake.commands().is_empty());
+    }
+
+    #[test]
+    fn open_with_fake_config() {
+        let config = Config {
+            fake: true,
+            ..Config::default()
+        };
+        let mut p = Pager::open_with(config).unwrap();
+        p.clear(Color(0xFFFF));
+        p.flip().unwrap();
+        assert_eq!(p.wait_button(), Buttons::empty());
+        fn assert_sync<T: Sync + Send>() {}
+        assert_sync::<Pager<AnyBackend>>();
     }
 
     #[test]
     fn flip_reverses_only_in_landscape() {
         let fake = FakeBackend::new();
-        let mut p = Pager::with_backend(fake.clone(), Config::default());
+        let mut p = Pager::with_backend(fake.clone(), Config::default()).unwrap();
         p.back[0] = 0x1234;
 
         p.flip().unwrap();

@@ -2,7 +2,8 @@
 //!
 //! Each scene in `tests/scenes/` runs through upstream pagerctl.py's fake framebuffer (by
 //! `tools/parity/render_py.py`) and through this crate's [`FakeBackend`]. The two must agree byte
-//! for byte on the final surface, on every op's return value, and on the firmware commands run.
+//! for byte on the final surface, on every op's return value, on the firmware commands run, and
+//! on the sysfs writes.
 //!
 //! The upstream checkout is `../pagerctl.py` next to this repo, or `$PAGERCTL_PY_REPO`, at the
 //! revision in `tools/parity/UPSTREAM_REV`. Without it the test skips locally and fails in CI.
@@ -18,7 +19,7 @@ use std::process::Command;
 
 use pagerctl::{
     Color, Config, FRAME_SIZE, FakeBackend, Font, Image, NATIVE_HEIGHT, NATIVE_WIDTH, Pager,
-    Rotation,
+    Rotation, RtttlMode, rtttl,
 };
 use serde_json::Value;
 
@@ -100,6 +101,8 @@ struct Scene {
     images: HashSet<String>,
     /// Whether the built-in font (upstream's Arial.fatlas) is available.
     builtin_font: bool,
+    /// Files under `/sys/class`, by path below it.
+    sysfs: Vec<(String, String)>,
 }
 
 /// Fonts and images by scene name: the scene's synthetic ones, else upstream's fonts/ and
@@ -150,6 +153,11 @@ fn status(r: std::io::Result<()>) -> Value {
     if r.is_ok() { 0 } else { -1 }.into()
 }
 
+/// pagerctl.py's brightness getters: the value, or -1 on any failure.
+fn or_minus_one(r: std::io::Result<i64>) -> Value {
+    r.unwrap_or(-1).into()
+}
+
 /// One scene op, parsed and range-checked when the scene loads.
 #[derive(Debug)]
 enum Op {
@@ -188,6 +196,28 @@ enum Op {
     DrawImage(i32, i32, String),
     /// `draw_image_scaled` and `draw_image_scaled_rotated`: no return value.
     DrawImageScaled(i32, i32, i32, i32, String),
+    /// `RTTTL_TETRIS` and the other ringtone constants.
+    RtttlConst(&'static str),
+    PlayRtttl(String, RtttlMode),
+    PlayRtttlSync(String, bool),
+    StopAudio,
+    AudioPlaying,
+    Beep(u32, u64),
+    Vibrate(u32),
+    VibratePattern(String),
+    LedSet(String, i32),
+    LedRgb(String, i32, i32, i32),
+    LedDpad(String, u32),
+    LedAllOff,
+    LedStatus(String, Option<String>),
+    /// `set_brightness`: 0 or -1.
+    SetBrightness(i32),
+    /// The value or -1.
+    GetBrightness,
+    GetMaxBrightness,
+    /// `screen_off` and `screen_on`: 0 or -1.
+    ScreenOff,
+    ScreenOn,
 }
 
 /// An op's arguments, read in order.
@@ -266,6 +296,32 @@ impl Args<'_> {
             Ok(default)
         } else {
             self.i32()
+        }
+    }
+
+    fn u32(&mut self) -> Result<u32, String> {
+        let v = self.int()?;
+        u32::try_from(v).map_err(|_| format!("{v} is not 0..=u32::MAX"))
+    }
+
+    fn bool(&mut self) -> Result<bool, String> {
+        let v = self.0.next().ok_or("too few arguments")?;
+        v.as_bool().ok_or_else(|| format!("{v} is not a bool"))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.len() == 0
+    }
+
+    /// An optional trailing string, where pagerctl.py's default is None.
+    fn opt_str(&mut self) -> Result<Option<String>, String> {
+        match self.0.clone().next() {
+            None => Ok(None),
+            Some(Value::Null) => {
+                self.0.next();
+                Ok(None)
+            }
+            Some(_) => self.str().map(Some),
         }
     }
 
@@ -361,6 +417,46 @@ impl Op {
                 a.i32_or(0)?; // rotation, ignored
                 op
             }
+            "RTTTL_TETRIS" => Self::RtttlConst(rtttl::TETRIS),
+            "RTTTL_GAME_OVER" => Self::RtttlConst(rtttl::GAME_OVER),
+            "RTTTL_LEVEL_UP" => Self::RtttlConst(rtttl::LEVEL_UP),
+            "play_rtttl" => {
+                let melody = a.str()?;
+                // mode=None, or RTTTL_SOUND_ONLY, _SOUND_VIBRATE or _VIBRATE_ONLY.
+                let mode = match a.0.next() {
+                    None | Some(Value::Null) => RtttlMode::SoundOnly,
+                    Some(v) => match v.as_i64() {
+                        Some(0) => RtttlMode::SoundOnly,
+                        Some(1) => RtttlMode::SoundVibrate,
+                        Some(2) => RtttlMode::VibrateOnly,
+                        _ => return Err(format!("RtttlMode has no mode {v}")),
+                    },
+                };
+                Self::PlayRtttl(melody, mode)
+            }
+            "play_rtttl_sync" => {
+                let melody = a.str()?;
+                let vibrate = if a.is_empty() { false } else { a.bool()? };
+                Self::PlayRtttlSync(melody, vibrate)
+            }
+            "stop_audio" => Self::StopAudio,
+            "audio_playing" => Self::AudioPlaying,
+            "beep" => {
+                let freq = a.u32()?;
+                Self::Beep(freq, a.u32()?.into())
+            }
+            "vibrate" => Self::Vibrate(if a.is_empty() { 200 } else { a.u32()? }),
+            "vibrate_pattern" => Self::VibratePattern(a.str()?),
+            "led_set" => Self::LedSet(a.str()?, a.i32()?),
+            "led_rgb" => Self::LedRgb(a.str()?, a.i32()?, a.i32()?, a.i32()?),
+            "led_dpad" => Self::LedDpad(a.str()?, a.u32()?),
+            "led_all_off" => Self::LedAllOff,
+            "led_status" => Self::LedStatus(a.str()?, a.opt_str()?),
+            "set_brightness" => Self::SetBrightness(a.i32()?),
+            "get_brightness" => Self::GetBrightness,
+            "get_max_brightness" => Self::GetMaxBrightness,
+            "screen_off" => Self::ScreenOff,
+            "screen_on" => Self::ScreenOn,
             other => return Err(format!("{other} has no Rust mapping in Op::parse yet")),
         };
         a.done()?;
@@ -425,6 +521,24 @@ impl Op {
             Self::Line(x0, y0, x1, y1, c) => p.line(x0, y0, x1, y1, c),
             Self::Circle(cx, cy, r, c) => p.circle(cx, cy, r, c),
             Self::FillCircle(cx, cy, r, c) => p.fill_circle(cx, cy, r, c),
+            Self::RtttlConst(s) => return s.into(),
+            Self::PlayRtttl(ref m, mode) => p.play_rtttl(m, mode),
+            Self::PlayRtttlSync(ref m, vibrate) => p.play_rtttl_sync(m, vibrate),
+            Self::StopAudio => p.stop_audio(),
+            Self::AudioPlaying => return p.audio_playing().into(),
+            Self::Beep(freq, ms) => p.beep(freq, ms),
+            Self::Vibrate(ms) => p.vibrate(ms),
+            Self::VibratePattern(ref pat) => p.vibrate_pattern(pat),
+            Self::LedSet(ref name, v) => p.led_set(name, v),
+            Self::LedRgb(ref button, r, g, b) => p.led_rgb(button, r, g, b),
+            Self::LedDpad(ref dir, rgb) => p.led_dpad(dir, rgb),
+            Self::LedAllOff => p.led_all_off(),
+            Self::LedStatus(ref state, ref pat) => p.led_status(state, pat.as_deref()),
+            Self::SetBrightness(pct) => return status(p.set_brightness(pct)),
+            Self::GetBrightness => return or_minus_one(p.get_brightness()),
+            Self::GetMaxBrightness => return or_minus_one(p.get_max_brightness()),
+            Self::ScreenOff => return status(p.screen_off()),
+            Self::ScreenOn => return status(p.screen_on()),
         }
         Value::Null
     }
@@ -446,8 +560,15 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
             let obj = v.as_object().expect("scene is an object");
             for key in obj.keys() {
                 assert!(
-                    ["description", "ops", "atlases", "builtin_font", "images"]
-                        .contains(&key.as_str()),
+                    [
+                        "description",
+                        "ops",
+                        "atlases",
+                        "builtin_font",
+                        "images",
+                        "sysfs"
+                    ]
+                    .contains(&key.as_str()),
                     "{}: unknown key {key}",
                     path.display()
                 );
@@ -476,6 +597,16 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
                 .get("builtin_font")
                 .map(|b| b.as_bool().expect("builtin_font is a bool"))
                 .unwrap_or(true);
+            let sysfs = obj
+                .get("sysfs")
+                .map(|f| {
+                    f.as_object()
+                        .expect("sysfs is an object")
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().expect("sysfs file").to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default();
             let ops = obj["ops"]
                 .as_array()
                 .unwrap()
@@ -501,6 +632,7 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
                 atlases,
                 images,
                 builtin_font,
+                sysfs,
             };
             (path, scene)
         })
@@ -511,6 +643,7 @@ struct Rendered {
     surface: Vec<u8>,
     returns: Vec<Value>,
     commands: Vec<Vec<String>>,
+    sys_writes: Vec<(String, String)>,
 }
 
 fn render_rust(scene: &Scene, repo: &Path, py_out: &Path) -> Rendered {
@@ -524,7 +657,10 @@ fn render_rust(scene: &Scene, repo: &Path, py_out: &Path) -> Rendered {
         images: HashMap::new(),
     };
     let fake = FakeBackend::new();
-    let mut p = Pager::with_backend(fake.clone(), Config::default());
+    for (path, contents) in &scene.sysfs {
+        fake.set_sys_file(path, contents);
+    }
+    let mut p = Pager::with_backend(fake.clone(), Config::default()).unwrap();
     // pagerctl.py finds fonts/Arial.fatlas next to its module, whatever the scene's own atlases
     // are called; the Rust side is told.
     let builtin = scene.builtin_font.then(|| {
@@ -541,6 +677,7 @@ fn render_rust(scene: &Scene, repo: &Path, py_out: &Path) -> Rendered {
         surface: fake.surface(),
         returns,
         commands: fake.commands(),
+        sys_writes: fake.sys_writes(),
     }
 }
 
@@ -566,6 +703,7 @@ fn render_py(repo: &Path, scenes: &[(PathBuf, Scene)], out: &Path) -> Vec<Render
                 surface,
                 returns: v["returns"].as_array().unwrap().clone(),
                 commands: serde_json::from_value(v["commands"].clone()).unwrap(),
+                sys_writes: serde_json::from_value(v["sys_writes"].clone()).unwrap(),
             }
         })
         .collect()
@@ -664,6 +802,12 @@ fn scenes_match_pagerctl_py() {
             failures.push(format!(
                 "{name}: commands: python {:?}, rust {:?}",
                 want.commands, got.commands
+            ));
+        }
+        if got.sys_writes != want.sys_writes {
+            failures.push(format!(
+                "{name}: sysfs writes: python {:?}, rust {:?}",
+                want.sys_writes, got.sys_writes
             ));
         }
         failed_scenes += usize::from(failures.len() > before);

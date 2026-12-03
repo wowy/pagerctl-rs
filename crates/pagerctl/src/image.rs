@@ -436,7 +436,7 @@ mod tests {
         fs::write(blob("nbg"), &cut).unwrap();
         fs::write(dir.join("x.png.r565"), b"R566\x01\x02\x00\x01\x00").unwrap();
         let img = Image::new(dir.join("x.png"));
-        let mut p = Pager::with_backend(FakeBackend::new(), Config::default());
+        let mut p = Pager::with_backend(FakeBackend::new(), Config::default()).unwrap();
 
         // Only the cut background: its corruption is the error.
         let err = p.draw_image_scaled(0, 0, 2, 1, &img).unwrap_err();
@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn missing_files_are_not_found() {
         use crate::{Config, FakeBackend};
-        let mut p = Pager::with_backend(FakeBackend::new(), Config::default());
+        let mut p = Pager::with_backend(FakeBackend::new(), Config::default()).unwrap();
         let img = Image::new("/nonexistent/pagerctl/image.png");
         assert_eq!(img.size(), None);
         let err = p.draw_image(0, 0, &img).unwrap_err();

@@ -5,10 +5,12 @@ input and hardware library for the WiFi Pineapple Pager. The Python library is t
 implementation: this port aims for the same pixels and the same side effects, behind an idiomatic
 Rust API.
 
-**Status:** phase 5, input. The library draws rectangles, lines, circles, text from `.fatlas`
-glyph atlases, and prewarmed `.nbg`/`.nspr` images at every rotation, matching pagerctl.py pixel
-for pixel, and reads the buttons on a background thread; the hardware side effects (LEDs, sound,
-backlight) and the device backend come next.
+**Status:** phase 6, hardware. The library draws rectangles, lines, circles, text from
+`.fatlas` glyph atlases, and prewarmed `.nbg`/`.nspr` images at every rotation, matching
+pagerctl.py pixel for pixel; reads the buttons on a background thread; and drives the LEDs,
+buzzer, backlight, ringtones, vibration and status LED, with the same firmware commands and sysfs
+writes. `Pager::open()` runs on the device, or off it with `PAGERCTL_FAKE=1`. The demo and payload
+come next.
 
 ## Layout
 
@@ -44,8 +46,9 @@ cargo test --workspace
 
 `tools/parity/render_py.py` runs every scene through pagerctl.py with `PAGERCTL_FAKE=1`, and the
 test runs the same calls through the Rust API on a `FakeBackend`. They must agree byte for byte on
-the final framebuffer, on each call's return value, and on the firmware commands run (including
-`UI_TAKEOVER` and `UI_RELEASE`). On a mismatch, expected, actual and diff images (PPM, native
+the final framebuffer, on each call's return value, on the firmware commands run (including
+`UI_TAKEOVER` and `UI_RELEASE`), and on the writes to `/sys/class` (LEDs, buzzer, backlight). On a
+mismatch, expected, actual and diff images (PPM, native
 orientation) go to `target/tmp/parity/`.
 
 The test needs `python3` (standard library only) and the pagerctl.py checkout next to this one, at
@@ -58,6 +61,11 @@ included as the built-in font, and nothing from them is committed here. A font a
 `{"font": "Roboto-Regular"}` and an image argument `{"image": "test_image.jpg"}`. Edge cases the
 upstream assets don't cover use synthetic atlases and images, declared in the scene as JSON and
 written by `render_py.py`; its docstring has the format.
+
+Hardware scenes declare a `"sysfs"` tree of files below `/sys/class`. `render_py.py` points
+pagerctl.py's `open()` and `os.listdir()` at a temporary copy of it, so upstream's code runs
+unchanged and never touches the host's real sysfs, and lets through the LED and buzzer writes
+that fake mode would skip. The Rust side loads the same tree into the `FakeBackend`.
 
 ## Building for the Pager
 

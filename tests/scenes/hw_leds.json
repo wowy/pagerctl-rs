@@ -1,0 +1,34 @@
+{
+  "description": "LED and buzzer sysfs writes: clamping, a missing LED (down-led-green) skipped without stopping the rest, D-pad colors, all off, and a short beep.",
+  "sysfs": {
+    "leds/up-led-red/brightness": "0\n",
+    "leds/up-led-green/brightness": "0\n",
+    "leds/up-led-blue/brightness": "0\n",
+    "leds/down-led-red/brightness": "0\n",
+    "leds/down-led-blue/brightness": "0\n",
+    "leds/left-led-red/brightness": "0\n",
+    "leds/left-led-green/brightness": "0\n",
+    "leds/left-led-blue/brightness": "0\n",
+    "leds/right-led-red/brightness": "0\n",
+    "leds/right-led-green/brightness": "0\n",
+    "leds/right-led-blue/brightness": "0\n",
+    "leds/a-button-led/brightness": "0\n",
+    "leds/b-button-led/brightness": "0\n",
+    "leds/buzzer/frequency": "0\n",
+    "leds/buzzer/brightness": "0\n"
+  },
+  "ops": [
+    ["led_set", ["a-button-led", 300]],
+    ["led_set", ["b-button-led", -5]],
+    ["led_set", ["b-button-led", 128]],
+    ["led_set", ["no-such-led", 10]],
+    ["led_rgb", ["up", 1, 2, 3]],
+    ["led_rgb", ["down", 255, 256, -1]],
+    ["led_dpad", ["right", 1193046]],
+    ["led_dpad", ["left", 16711935]],
+    ["led_dpad", ["up", 2882400001]],
+    ["led_all_off", []],
+    ["beep", [440, 1]],
+    ["beep", [0, 0]]
+  ]
+}

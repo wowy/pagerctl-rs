@@ -1,0 +1,12 @@
+{
+  "description": "A signed, padded maximum and no brightness file: the maximum reads, the rest fail.",
+  "sysfs": {
+    "backlight/panel/max_brightness": " +12 \n"
+  },
+  "ops": [
+    ["get_max_brightness", []],
+    ["get_brightness", []],
+    ["set_brightness", [50]],
+    ["screen_on", []]
+  ]
+}

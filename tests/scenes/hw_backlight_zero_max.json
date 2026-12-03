@@ -1,0 +1,12 @@
+{
+  "description": "A backlight whose maximum is 0: reading a percentage fails, setting one writes 0.",
+  "sysfs": {
+    "backlight/panel/max_brightness": "0\n",
+    "backlight/panel/brightness": "5\n"
+  },
+  "ops": [
+    ["get_max_brightness", []],
+    ["get_brightness", []],
+    ["set_brightness", [50]]
+  ]
+}

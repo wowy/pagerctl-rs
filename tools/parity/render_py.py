@@ -27,17 +27,26 @@ read). An image argument is {"image": "<name>"}: the scene's own image of that n
         of a w x h image at rot. Pixels are a gradient of row, column and seed. An .nspr's runs
         are the mask's opaque spans per row, then any extra "runs" (which may leave the sprite).
         "magic" overrides the file's magic and "empty" writes an empty file, for fallback cases.
+    "sysfs": {"leds/a-button-led/brightness": "0", "backlight/panel/max_brightness": "255\n"}
+        files under /sys/class, written to <out>/sysfs/<scene>/. pagerctl.py's open() and
+        os.listdir() see that directory in place of /sys/class (a listing comes back sorted), so
+        no scene touches the host's real sysfs. Only files that exist can be written, as in
+        sysfs. pagerctl.py skips LED and buzzer writes in fake mode; the harness lets those
+        through to the redirected tree.
 
 Every scene runs on a fresh Pager in PAGERCTL_FAKE mode, between init() and cleanup(). For a
 scene named <name> this writes:
 
     <out>/<name>.fb    the fake surface after the last op: native 222x480 RGB565, little-endian
-    <out>/<name>.json  {"returns": [one value per op], "commands": [[argv...], ...]}
+    <out>/<name>.json  {"returns": [one value per op], "commands": [[argv...], ...],
+                        "sys_writes": [[path, value], ...]}
 
 "commands" records every firmware command pagerctl.py ran, including UI_TAKEOVER and UI_RELEASE.
+"sys_writes" records every write to a /sys/class file, by its path below /sys/class.
 The Rust parity test (crates/pagerctl/tests/parity.rs) replays the same scenes and compares.
 """
 import argparse
+import builtins
 import json
 import os
 import struct
@@ -45,7 +54,10 @@ import sys
 from pathlib import Path
 
 MODULE_DIR = Path("payloads/user/utilities/pagerctl")
-SCENE_KEYS = {"description", "ops", "atlases", "builtin_font", "images"}
+SCENE_KEYS = {"description", "ops", "atlases", "builtin_font", "images", "sysfs"}
+SYS_CLASS = "/sys/class"
+# Methods that pagerctl.py turns into no-ops in fake mode, though they only write sysfs.
+SYSFS_OPS = {"led_set", "led_rgb", "led_dpad", "led_all_off", "beep"}
 
 
 def load_scene(path):
@@ -67,7 +79,68 @@ def load_scene(path):
         if op[0].startswith("_"):
             raise SystemExit(f"{path}: {op[0]} is not a public method")
     check_images(path, scene.get("images", {}))
+    for rel, contents in scene.get("sysfs", {}).items():
+        parts = rel.split("/")
+        if len(parts) < 2 or "" in parts or "." in parts or ".." in parts:
+            raise SystemExit(f"{path}: sysfs path {rel!r} must be <dir>/.../<file>")
+        if not isinstance(contents, str):
+            raise SystemExit(f"{path}: sysfs file {rel} must hold a string")
     return scene
+
+
+class Sysfs:
+    """Stands in for /sys/class inside pagerctl.py: its open() and its os module."""
+
+    def __init__(self):
+        self.root = None
+        self.writes = []
+
+    def redirect(self, path):
+        """The temp path for a path under /sys/class and its part below it, or None."""
+        path = os.fspath(path)
+        if path == SYS_CLASS:
+            return self.root, ""
+        if path.startswith(SYS_CLASS + "/"):
+            rel = path[len(SYS_CLASS) + 1:]
+            return self.root / rel, rel
+        return None
+
+    def open(self, path, mode="r", *args, **kwargs):
+        hit = self.redirect(path)
+        if hit is None:
+            return builtins.open(path, mode, *args, **kwargs)
+        real, rel = hit
+        if "w" in mode or "a" in mode:
+            if not real.is_file():
+                raise FileNotFoundError(f"no sysfs file {rel}")
+            return SysWriter(builtins.open(real, mode, *args, **kwargs), rel, self.writes)
+        return builtins.open(real, mode, *args, **kwargs)
+
+    def os(self):
+        sysfs = self
+
+        class Os:
+            def __getattr__(self, name):
+                return getattr(os, name)
+
+            @staticmethod
+            def listdir(path="."):
+                hit = sysfs.redirect(path)
+                return sorted(os.listdir(hit[0] if hit else path))
+
+        return Os()
+
+
+class SysWriter:
+    def __init__(self, f, rel, log):
+        self.f, self.rel, self.log = f, rel, log
+
+    def write(self, s):
+        self.log.append([self.rel, s])
+        return self.f.write(s)
+
+    def __getattr__(self, name):
+        return getattr(self.f, name)
 
 
 IMAGE_KEYS = {"r565", "r565_magic", "blobs"}
@@ -219,6 +292,9 @@ def main():
         return 0  # what the fake _run returns
 
     pagerctl._run = record
+    sysfs = Sysfs()
+    pagerctl.open = sysfs.open
+    pagerctl.os = sysfs.os()
 
     upstream_fonts = args.upstream / MODULE_DIR / "fonts"
     upstream_images = args.upstream / MODULE_DIR / "images"
@@ -240,18 +316,30 @@ def main():
         def images(name):
             return str((image_dir if name in scene_images else upstream_images) / name)
 
+        sysfs.root = args.out / "sysfs" / path.stem
+        sysfs.root.mkdir(parents=True, exist_ok=True)
+        for rel, contents in scene.get("sysfs", {}).items():
+            (sysfs.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (sysfs.root / rel).write_text(contents)
+        sysfs.writes.clear()
+
         commands.clear()
         p = pagerctl.Pager()
         if not scene.get("builtin_font", True):
             p._builtin_font = lambda: None
         if p.init() != 0:
             raise SystemExit(f"{path}: init() failed")
-        returns = [call(p, path, name, resolve_args(op_args, fonts, images))
-                   for name, op_args in scene["ops"]]
+        returns = []
+        for name, op_args in scene["ops"]:
+            pagerctl._FAKE = name not in SYSFS_OPS
+            try:
+                returns.append(call(p, path, name, resolve_args(op_args, fonts, images)))
+            finally:
+                pagerctl._FAKE = True
         surface = bytes(p._surface)
         p.cleanup()
         (args.out / f"{path.stem}.fb").write_bytes(surface)
-        result = {"returns": returns, "commands": commands}
+        result = {"returns": returns, "commands": commands, "sys_writes": sysfs.writes}
         (args.out / f"{path.stem}.json").write_text(json.dumps(result) + "\n")
 
 

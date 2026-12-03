@@ -1,0 +1,12 @@
+{
+  "description": "An unreadable maximum: every brightness call fails and nothing is written.",
+  "sysfs": {
+    "backlight/panel/max_brightness": "lots\n",
+    "backlight/panel/brightness": "5\n"
+  },
+  "ops": [
+    ["get_max_brightness", []],
+    ["get_brightness", []],
+    ["set_brightness", [50]]
+  ]
+}

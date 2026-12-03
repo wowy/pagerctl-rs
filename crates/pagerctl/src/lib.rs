@@ -9,18 +9,21 @@ pub mod color;
 mod draw;
 pub mod font;
 pub mod geom;
+mod hw;
 pub mod image;
 pub mod input;
 mod pager;
+mod rand;
 mod text;
 
-pub use backend::{Backend, FakeBackend};
+pub use backend::{Backend, DeviceBackend, FakeBackend};
 pub use color::Color;
 pub use font::Font;
 pub use geom::Rotation;
+pub use hw::{RtttlMode, rtttl};
 pub use image::Image;
 pub use input::{ButtonState, Buttons, Event, EventKind};
-pub use pager::{Config, Pager};
+pub use pager::{AnyBackend, Config, Pager};
 
 /// Width of the panel in native pixels (the framebuffer's row length).
 pub const NATIVE_WIDTH: usize = 222;

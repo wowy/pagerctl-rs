@@ -1,0 +1,31 @@
+{
+  "description": "Firmware commands for ringtones, vibration and the status LED, and the ringtone constants.",
+  "ops": [
+    ["RTTTL_TETRIS", []],
+    ["RTTTL_GAME_OVER", []],
+    ["RTTTL_LEVEL_UP", []],
+    ["play_rtttl", ["a:d=4,o=5,b=100:c"]],
+    ["play_rtttl", ["b:d=4,o=5,b=100:c", null]],
+    ["play_rtttl", ["c:d=4,o=5,b=100:c", 0]],
+    ["play_rtttl", ["d:d=4,o=5,b=100:c", 1]],
+    ["play_rtttl", ["e:d=4,o=5,b=100:c", 2]],
+    ["play_rtttl_sync", ["f:d=4,o=5,b=100:c"]],
+    ["play_rtttl_sync", ["g:d=4,o=5,b=100:c", true]],
+    ["play_rtttl_sync", ["h:d=4,o=5,b=100:c", false]],
+    ["stop_audio", []],
+    ["audio_playing", []],
+    ["vibrate", []],
+    ["vibrate", [960]],
+    ["vibrate", [100]],
+    ["vibrate", [0]],
+    ["vibrate", [67]],
+    ["vibrate", [2400]],
+    ["vibrate", [2401]],
+    ["vibrate", [100000]],
+    ["vibrate_pattern", ["v:d=8,o=5,b=200:c,p,c"]],
+    ["led_status", ["SETUP"]],
+    ["led_status", ["R", "SOLID"]],
+    ["led_status", ["G", ""]],
+    ["led_status", ["B", null]]
+  ]
+}
