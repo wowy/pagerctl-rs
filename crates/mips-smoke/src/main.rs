@@ -15,10 +15,19 @@ fn main() {
 
     println!("pagerctl EVENT_SIZE: {}", pagerctl::input::EVENT_SIZE);
     #[cfg(target_os = "linux")]
-    println!(
-        "libc input_event: {} bytes",
-        std::mem::size_of::<libc::input_event>()
-    );
+    {
+        let libc_size = std::mem::size_of::<libc::input_event>();
+        println!("libc input_event: {libc_size} bytes");
+        // pagerctl decodes the 32-bit kernel layout by hand. On a 32-bit target, libc's struct
+        // must agree with it. On a 64-bit host it is 24 bytes, which is expected there.
+        if cfg!(target_pointer_width = "32") && libc_size != pagerctl::input::EVENT_SIZE {
+            eprintln!(
+                "input_event: libc says {libc_size} bytes, pagerctl decodes {}",
+                pagerctl::input::EVENT_SIZE
+            );
+            std::process::exit(1);
+        }
+    }
 
     let worker = thread::spawn(|| (1..=10u32).sum::<u32>());
     match worker.join() {

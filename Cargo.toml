@@ -4,6 +4,7 @@ members = ["crates/pagerctl", "crates/mips-smoke"]
 
 [workspace.package]
 edition = "2024"
+rust-version = "1.100.1"
 license = "MIT"
 repository = "https://github.com/wowy/pagerctl-rs"
 

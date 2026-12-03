@@ -33,14 +33,19 @@ The parity tests (from phase 1) expect the pagerctl.py checkout next to this one
 The Pager is an MT7628 (MIPS 24KEc, 32-bit little-endian) running OpenWrt on musl. Rust's
 `mipsel-unknown-linux-musl` is a tier-3 target, so the build needs:
 
-- the nightly named in `tools/toolchain.env`, with `rust-src`, to build the standard library:
-  `rustup toolchain install nightly-2026-12-01 --profile minimal --component rust-src`;
-- Zig 0.17.1 and `cargo-zigbuild` (`cargo install cargo-zigbuild --locked`) as the C compiler and
-  linker.
+- the nightly `tools/toolchain.env` pins (`NIGHTLY`), with `rust-src`, to build the standard
+  library;
+- the Zig version it pins (`ZIG_VERSION`) and `cargo-zigbuild`, as the C compiler and linker.
+
+`tools/toolchain.env` is the one place the versions live, and CI reads it too. Source it, so a bump
+there needs no change here:
 
 ```sh
-cargo +nightly-2026-12-01 zigbuild --release -Z build-std=std,panic_abort \
-  --target mipsel-unknown-linux-musl -p mips-smoke
+. tools/toolchain.env
+rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+cargo install cargo-zigbuild --locked
+cargo "+$NIGHTLY" zigbuild --release -Z build-std=std,panic_abort \
+  --target "$MIPS_TARGET" -p mips-smoke
 ```
 
 Always pass `-p` with device crates only, never `--workspace`: host-only crates are not meant to
@@ -54,8 +59,9 @@ What the workspace sets up for the target, and why (first worked out in wartui P
 | No 64-bit atomics | the library uses only `AtomicBool`/`AtomicU32` | 32-bit MIPS has no `AtomicU64` in std |
 | Hand-decoded `input_event` | `pagerctl::input` reads the 16-byte layout itself | `libc::input_event`'s size on 32-bit musl depends on time64 settings |
 
-A `RUSTFLAGS` in the environment replaces the config's flags rather than adding to them, so don't
-set it for a MIPS build unless it includes `-C relocation-model=static`.
+A `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the environment replaces the config's flags rather
+than adding to them, so don't set either for a MIPS build unless it includes
+`-C relocation-model=static`. `tools/mips-test.sh` refuses to run with either set.
 
 ### Zig 0.17.1 and static-pie
 

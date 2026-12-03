@@ -3,18 +3,20 @@
 # build, then run each under qemu-mipsel as a MIPS 24KEc. Linux only: needs qemu-user, jq, Zig,
 # cargo-zigbuild and the nightly named in tools/toolchain.env with rust-src.
 #
-# Never export RUSTFLAGS around this script: it would replace the MIPS relocation-model=static in
-# .cargo/config.toml (see the comment there).
+# Never export RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS around this script: either replaces the MIPS
+# relocation-model=static in .cargo/config.toml (see the comment there).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 # shellcheck source=tools/toolchain.env
 . tools/toolchain.env
 
-if [ -n "${RUSTFLAGS:-}" ]; then
-    echo "mips-test: RUSTFLAGS is set ('$RUSTFLAGS'); it would drop the MIPS relocation model" >&2
-    exit 2
-fi
+for var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
+    if [ -n "${!var:-}" ]; then
+        echo "mips-test: $var is set; it would drop the MIPS relocation model" >&2
+        exit 2
+    fi
+done
 
 # Crates built for the device. Never --workspace: host-only crates do not build for MIPS.
 PACKAGES=(-p pagerctl -p mips-smoke)
@@ -48,6 +50,10 @@ done
 echo "== smoke =="
 build --release --bin mips-smoke >"$json"
 mapfile -t smoke < <(jq -r 'select(.reason == "compiler-artifact" and .target.name == "mips-smoke" and .executable != null) | .executable' "$json")
+if [ "${#smoke[@]}" -eq 0 ]; then
+    echo "mips-test: no smoke executable was built" >&2
+    exit 1
+fi
 file "${smoke[0]}"
 if file "${smoke[0]}" | grep -q 'pie executable'; then
     echo "mips-test: smoke binary is PIE; expected a plain static executable" >&2
