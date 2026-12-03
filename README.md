@@ -5,7 +5,8 @@ input and hardware library for the WiFi Pineapple Pager. The Python library is t
 implementation: this port aims for the same pixels and the same side effects, behind an idiomatic
 Rust API.
 
-**Status:** phase 0, the toolchain proof. The library has no drawing API yet.
+**Status:** phase 1, the parity harness. The library can clear the screen and flip; the rest of
+the drawing API comes next.
 
 ## Layout
 
@@ -16,6 +17,8 @@ Rust API.
 | `tools/toolchain.env` | pinned nightly, Zig version and target for the device build |
 | `tools/mips-test.sh` | builds the device crates' tests for mipsel and runs them under qemu-mipsel (Linux) |
 | `tools/parity/UPSTREAM_REV` | the pagerctl.py commit this port is checked against |
+| `tools/parity/render_py.py` | replays scenes through pagerctl.py's fake framebuffer |
+| `tests/scenes/` | parity scenes, shared by pagerctl.py and the port |
 
 ## Host development
 
@@ -25,8 +28,28 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The parity tests (from phase 1) expect the pagerctl.py checkout next to this one, at
-`../pagerctl.py`, on the revision in `tools/parity/UPSTREAM_REV`.
+### Parity tests
+
+`crates/pagerctl/tests/parity.rs` checks the port against pagerctl.py. Each scene in
+`tests/scenes/` is a list of `Pager` calls:
+
+```json
+{
+  "description": "Clear at the default 270° rotation.",
+  "ops": [["clear", [4660]], ["flip", []]]
+}
+```
+
+`tools/parity/render_py.py` runs every scene through pagerctl.py with `PAGERCTL_FAKE=1`, and the
+test runs the same calls through the Rust API on a `FakeBackend`. They must agree byte for byte on
+the final framebuffer, on each call's return value, and on the firmware commands run (including
+`UI_TAKEOVER` and `UI_RELEASE`). On a mismatch, expected, actual and diff images (PPM, native
+orientation) go to `target/tmp/parity/`.
+
+The test needs `python3` (standard library only) and the pagerctl.py checkout next to this one, at
+`../pagerctl.py`, or wherever `PAGERCTL_PY_REPO` points. The checkout must be on the revision in
+`tools/parity/UPSTREAM_REV`. Without a checkout, the test skips locally and fails in CI. To add an
+op, map it in `apply()` in `parity.rs`.
 
 ## Building for the Pager
 
