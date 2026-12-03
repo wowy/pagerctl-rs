@@ -45,8 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # GITHUB_ENV takes only KEY=VALUE lines, so leave out the file's comments.
       - name: Read pinned toolchain
-        run: cat tools/toolchain.env >> "$GITHUB_ENV"
+        run: grep -E '^[A-Z_]+=' tools/toolchain.env >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.NIGHTLY }}
