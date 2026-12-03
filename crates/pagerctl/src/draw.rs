@@ -109,6 +109,15 @@ impl<B: Backend> Pager<B> {
         }
     }
 
+    /// Fills `len` native pixels from (`row`, `col`), or nothing if any of them would fall outside
+    /// the buffer: how pagerctl.py writes glyph spans.
+    pub(crate) fn fill_span(&mut self, row: i64, col: i64, len: i64, color: Color) {
+        if (0..NH).contains(&row) && col >= 0 && col + len <= NW {
+            let start = row as usize * NATIVE_WIDTH + col as usize;
+            self.back[start..start + len as usize].fill(color.0);
+        }
+    }
+
     /// pagerctl.py's `fill_rect`, on unbounded coordinates.
     fn fill_box(&mut self, x: i64, y: i64, w: i64, h: i64, color: Color) {
         if w <= 0 || h <= 0 {

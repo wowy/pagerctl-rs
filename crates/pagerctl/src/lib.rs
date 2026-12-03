@@ -7,12 +7,15 @@
 pub mod backend;
 pub mod color;
 mod draw;
+pub mod font;
 pub mod geom;
 pub mod input;
 mod pager;
+mod text;
 
 pub use backend::{Backend, FakeBackend};
 pub use color::Color;
+pub use font::Font;
 pub use geom::Rotation;
 pub use pager::{Config, Pager};
 

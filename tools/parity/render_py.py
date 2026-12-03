@@ -8,8 +8,18 @@ A scene is a JSON object:
     {"description": "...", "ops": [["clear", [4660]], ["flip", []]]}
 
 Each op is a public Pager method name and its positional arguments, or a property (such as
-width) with no arguments, whose value is recorded. Every scene runs on a fresh
-Pager in PAGERCTL_FAKE mode, between init() and cleanup(). For a scene named <name> this writes:
+width) with no arguments, whose value is recorded. A font argument is {"font": "<name>"}: the
+scene's own atlas of that name, or else <name>.ttf in upstream's fonts/ (only its .fatlas is
+read). Optional keys:
+
+    "atlases": {"<name>": [{"rot": 0, "sizes": [{"size": 10, "line_h": 12, "ascent": 0,
+                 "glyphs": [[codepoint, advance, rows, [[row, col, len], ...]], ...]}]}]}
+        synthetic .fatlas files, written to <out>/atlases/<scene>/<name>.fatlas
+    "builtin_font": false
+        no built-in font: draw_text and friends fall back as if no Arial.fatlas were found
+
+Every scene runs on a fresh Pager in PAGERCTL_FAKE mode, between init() and cleanup(). For a
+scene named <name> this writes:
 
     <out>/<name>.fb    the fake surface after the last op: native 222x480 RGB565, little-endian
     <out>/<name>.json  {"returns": [one value per op], "commands": [[argv...], ...]}
@@ -20,11 +30,12 @@ The Rust parity test (crates/pagerctl/tests/parity.rs) replays the same scenes a
 import argparse
 import json
 import os
+import struct
 import sys
 from pathlib import Path
 
 MODULE_DIR = Path("payloads/user/utilities/pagerctl")
-SCENE_KEYS = {"description", "ops"}
+SCENE_KEYS = {"description", "ops", "atlases", "builtin_font"}
 
 
 def load_scene(path):
@@ -46,6 +57,27 @@ def load_scene(path):
         if op[0].startswith("_"):
             raise SystemExit(f"{path}: {op[0]} is not a public method")
     return scene
+
+
+def write_atlas(path, rotations):
+    """Writes a .fatlas in build_assets.py's format (see crates/pagerctl/src/font.rs)."""
+    out = [b"FATL", struct.pack("<BB", 2, len(rotations))]
+    for rot in rotations:
+        out.append(struct.pack("<HB", rot["rot"], len(rot["sizes"])))
+        for size in rot["sizes"]:
+            glyphs = size["glyphs"]
+            out.append(struct.pack("<BHHB", size["size"], size.get("ascent", 0), size["line_h"],
+                                   len(glyphs)))
+            for cp, adv, rows, spans in glyphs:
+                out.append(struct.pack("<BBBH", cp, adv, rows, len(spans)))
+                out.extend(struct.pack("<BBB", *span) for span in spans)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"".join(out))
+
+
+def resolve_args(args, fonts):
+    """Replaces each {"font": name} argument with a font path."""
+    return [fonts(a["font"]) if isinstance(a, dict) and set(a) == {"font"} else a for a in args]
 
 
 def call(p, path, name, args):
@@ -78,14 +110,26 @@ def main():
 
     pagerctl._run = record
 
+    upstream_fonts = args.upstream / MODULE_DIR / "fonts"
     args.out.mkdir(parents=True, exist_ok=True)
     for path in args.scenes:
         scene = load_scene(path)
+        atlas_dir = args.out / "atlases" / path.stem
+        atlases = scene.get("atlases", {})
+        for name, rotations in atlases.items():
+            write_atlas(atlas_dir / f"{name}.fatlas", rotations)
+
+        def fonts(name):
+            return str((atlas_dir if name in atlases else upstream_fonts) / f"{name}.ttf")
+
         commands.clear()
         p = pagerctl.Pager()
+        if not scene.get("builtin_font", True):
+            p._builtin_font = lambda: None
         if p.init() != 0:
             raise SystemExit(f"{path}: init() failed")
-        returns = [call(p, path, name, op_args) for name, op_args in scene["ops"]]
+        returns = [call(p, path, name, resolve_args(op_args, fonts))
+                   for name, op_args in scene["ops"]]
         surface = bytes(p._surface)
         p.cleanup()
         (args.out / f"{path.stem}.fb").write_bytes(surface)
