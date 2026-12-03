@@ -32,7 +32,7 @@ impl Config {
 pub struct Pager<B: Backend> {
     backend: B,
     /// Native 222×480 back buffer, row-major.
-    back: Vec<u16>,
+    pub(crate) back: Vec<u16>,
     /// Scratch space for the frame [`flip`](Self::flip) writes.
     frame: Vec<u8>,
     rotation: Rotation,
@@ -62,6 +62,16 @@ impl<B: Backend> Pager<B> {
 
     pub fn set_rotation(&mut self, rotation: Rotation) {
         self.rotation = rotation;
+    }
+
+    /// Logical screen width: 480 in landscape, 222 in portrait.
+    pub fn width(&self) -> i32 {
+        self.rotation.width()
+    }
+
+    /// Logical screen height: 222 in landscape, 480 in portrait.
+    pub fn height(&self) -> i32 {
+        self.rotation.height()
     }
 
     /// Fills the whole back buffer with `color`.

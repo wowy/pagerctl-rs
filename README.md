@@ -5,8 +5,8 @@ input and hardware library for the WiFi Pineapple Pager. The Python library is t
 implementation: this port aims for the same pixels and the same side effects, behind an idiomatic
 Rust API.
 
-**Status:** phase 1, the parity harness. The library can clear the screen and flip; the rest of
-the drawing API comes next.
+**Status:** phase 2, the core framebuffer. The library draws rectangles, lines and circles at every
+rotation, matching pagerctl.py pixel for pixel; fonts come next.
 
 ## Layout
 

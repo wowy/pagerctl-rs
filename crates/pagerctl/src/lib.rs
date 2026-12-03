@@ -6,6 +6,7 @@
 
 pub mod backend;
 pub mod color;
+mod draw;
 pub mod geom;
 pub mod input;
 mod pager;

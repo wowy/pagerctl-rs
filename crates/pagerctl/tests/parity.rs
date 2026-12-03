@@ -90,7 +90,124 @@ fn check_upstream_rev(repo: &Path) {
 
 struct Scene {
     name: String,
-    ops: Vec<(String, Vec<Value>)>,
+    ops: Vec<Op>,
+}
+
+/// One scene op, parsed and range-checked when the scene loads.
+#[derive(Debug)]
+enum Op {
+    Clear(Color),
+    Flip,
+    SetRotation(Rotation),
+    Width,
+    Height,
+    Rgb(u8, u8, u8),
+    HexColor(u32),
+    FillRect(i32, i32, i32, i32, Color),
+    Rect(i32, i32, i32, i32, Color),
+    Hline(i32, i32, i32, Color),
+    Vline(i32, i32, i32, Color),
+    Pixel(i32, i32, Color),
+    Line(i32, i32, i32, i32, Color),
+    Circle(i32, i32, i32, Color),
+    FillCircle(i32, i32, i32, Color),
+}
+
+/// An op's arguments, read in order.
+struct Args<'a>(std::slice::Iter<'a, Value>);
+
+impl Args<'_> {
+    /// The next integer. Python ints are unbounded; the scenes stay within i64.
+    fn int(&mut self) -> Result<i64, String> {
+        let v = self.0.next().ok_or("too few arguments")?;
+        v.as_i64().ok_or_else(|| format!("{v} is not an integer"))
+    }
+
+    fn i32(&mut self) -> Result<i32, String> {
+        let v = self.int()?;
+        i32::try_from(v).map_err(|_| format!("{v} does not fit in i32"))
+    }
+
+    /// The Rust API takes u8 channels, where pagerctl.py's `rgb` takes any int.
+    fn channel(&mut self) -> Result<u8, String> {
+        let v = self.int()?;
+        u8::try_from(v).map_err(|_| format!("channel {v} is not 0..=255"))
+    }
+
+    /// pagerctl.py masks colors with `& 0xFFFF`; truncating to u16 is the same, for any i64.
+    fn color(&mut self) -> Result<Color, String> {
+        Ok(Color(self.int()? as u16))
+    }
+
+    fn done(mut self) -> Result<(), String> {
+        match self.0.next() {
+            Some(_) => Err("too many arguments".into()),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Op {
+    /// Parses an op, rejecting arguments pagerctl.py accepts but the Rust API rules out, so a
+    /// scene fails when it loads instead of partway through replay.
+    fn parse(name: &str, args: &[Value]) -> Result<Self, String> {
+        let mut a = Args(args.iter());
+        let op = match name {
+            // clear(color=0)
+            "clear" if args.is_empty() => Self::Clear(Color(0)),
+            "clear" => Self::Clear(a.color()?),
+            "flip" => Self::Flip,
+            "set_rotation" => {
+                let degrees = a.int()?;
+                Self::SetRotation(Rotation::try_from(degrees).map_err(|_| {
+                    format!(
+                        "set_rotation({degrees}): pagerctl.py treats any value other than \
+                         90/180/270 as 0, but the Rust API takes only 0, 90, 180 or 270"
+                    )
+                })?)
+            }
+            "width" => Self::Width,
+            "height" => Self::Height,
+            "rgb" => Self::Rgb(a.channel()?, a.channel()?, a.channel()?),
+            "hex_color" => {
+                let v = a.int()?;
+                Self::HexColor(u32::try_from(v).map_err(|_| format!("{v} is not a u32"))?)
+            }
+            "fill_rect" => Self::FillRect(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            "rect" => Self::Rect(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            "hline" => Self::Hline(a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            "vline" => Self::Vline(a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            "pixel" => Self::Pixel(a.i32()?, a.i32()?, a.color()?),
+            "line" => Self::Line(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            "circle" => Self::Circle(a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            "fill_circle" => Self::FillCircle(a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            other => return Err(format!("{other} has no Rust mapping in Op::parse yet")),
+        };
+        a.done()?;
+        Ok(op)
+    }
+
+    /// Runs the op through the Rust API, returning what pagerctl.py's method would return.
+    fn apply(&self, p: &mut Pager<FakeBackend>) -> Value {
+        match *self {
+            Self::Clear(c) => p.clear(c),
+            Self::Flip => p.flip().unwrap(),
+            Self::SetRotation(r) => p.set_rotation(r),
+            Self::Width => return p.width().into(),
+            Self::Height => return p.height().into(),
+            Self::Rgb(r, g, b) => return Color::rgb(r, g, b).0.into(),
+            Self::HexColor(h) => return Color::hex(h).0.into(),
+            Self::FillRect(x, y, w, h, c) => p.fill_rect(x, y, w, h, c),
+            Self::Rect(x, y, w, h, c) => p.rect(x, y, w, h, c),
+            Self::Hline(x, y, w, c) => p.hline(x, y, w, c),
+            Self::Vline(x, y, h, c) => p.vline(x, y, h, c),
+            Self::Pixel(x, y, c) => p.pixel(x, y, c),
+            Self::Line(x0, y0, x1, y1, c) => p.line(x0, y0, x1, y1, c),
+            Self::Circle(cx, cy, r, c) => p.circle(cx, cy, r, c),
+            Self::FillCircle(cx, cy, r, c) => p.fill_circle(cx, cy, r, c),
+        }
+        Value::Null
+    }
 }
 
 fn load_scenes() -> Vec<(PathBuf, Scene)> {
@@ -118,71 +235,24 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|op| {
-                    let [name, args] = op.as_array().unwrap().as_slice() else {
-                        panic!("{}: op must be [name, [args...]]", path.display());
+                .enumerate()
+                .map(|(i, op)| {
+                    let parsed = match op.as_array().map(Vec::as_slice) {
+                        Some([name, args]) => match (name.as_str(), args.as_array()) {
+                            (Some(name), Some(args)) => {
+                                Op::parse(name, args).map_err(|e| format!("{op}: {e}"))
+                            }
+                            _ => Err("op must be [name, [args...]]".into()),
+                        },
+                        _ => Err("op must be [name, [args...]]".into()),
                     };
-                    let (Some(name), Some(args)) = (name.as_str(), args.as_array()) else {
-                        panic!("{}: op must be [name, [args...]]", path.display());
-                    };
-                    check_op(&path, name, args);
-                    (name.to_owned(), args.clone())
+                    parsed.unwrap_or_else(|e| panic!("{}: op {i}: {e}", path.display()))
                 })
                 .collect();
             let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
             (path, Scene { name, ops })
         })
         .collect()
-}
-
-/// Rejects ops whose arguments pagerctl.py accepts but the Rust API rules out, so the scene fails
-/// with a reason instead of panicking mid-replay.
-fn check_op(path: &Path, name: &str, args: &[Value]) {
-    if name == "set_rotation" {
-        let degrees = int(args, 0);
-        assert!(
-            Rotation::try_from(degrees).is_ok(),
-            "{}: set_rotation({degrees}): pagerctl.py treats any value other than 90/180/270 as \
-             0, but the Rust API takes only 0, 90, 180 or 270; use one of those",
-            path.display()
-        );
-    }
-}
-
-/// Integer argument `i`. Python ints are unbounded; the scenes stay within i64.
-fn int(args: &[Value], i: usize) -> i64 {
-    args.get(i)
-        .and_then(Value::as_i64)
-        .unwrap_or_else(|| panic!("argument {i} must be an integer: {args:?}"))
-}
-
-/// Color argument `i`. pagerctl.py masks colors with `& 0xFFFF`; truncating to u16 is the same.
-fn color(args: &[Value], i: usize) -> Color {
-    Color(int(args, i) as u16)
-}
-
-/// Applies one op through the Rust API, returning what pagerctl.py's method would return.
-fn apply(p: &mut Pager<FakeBackend>, name: &str, args: &[Value]) -> Value {
-    match name {
-        "clear" => {
-            // clear(color=0)
-            p.clear(if args.is_empty() {
-                Color(0)
-            } else {
-                color(args, 0)
-            });
-            Value::Null
-        }
-        "flip" => {
-            p.flip().unwrap();
-            Value::Null
-        }
-        "set_rotation" => {
-            p.set_rotation(Rotation::try_from(int(args, 0)).unwrap());
-            Value::Null
-        }
-        other => panic!("op {other} has no Rust mapping in tests/parity.rs yet"),
-    }
 }
 
 struct Rendered {
@@ -194,11 +264,7 @@ struct Rendered {
 fn render_rust(scene: &Scene) -> Rendered {
     let fake = FakeBackend::new();
     let mut p = Pager::with_backend(fake.clone(), Config::default());
-    let returns = scene
-        .ops
-        .iter()
-        .map(|(name, args)| apply(&mut p, name, args))
-        .collect();
+    let returns = scene.ops.iter().map(|op| op.apply(&mut p)).collect();
     drop(p);
     Rendered {
         surface: fake.surface(),

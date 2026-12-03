@@ -1,0 +1,23 @@
+{
+  "description": "rgb, hex_color and the logical size at each rotation.",
+  "ops": [
+    ["rgb", [255, 255, 255]],
+    ["rgb", [0, 0, 0]],
+    ["rgb", [255, 128, 7]],
+    ["rgb", [8, 4, 8]],
+    ["hex_color", [16744448]],
+    ["hex_color", [1193046]],
+    ["hex_color", [33554431]],
+    ["width", []],
+    ["height", []],
+    ["set_rotation", [0]],
+    ["width", []],
+    ["height", []],
+    ["set_rotation", [90]],
+    ["width", []],
+    ["height", []],
+    ["set_rotation", [180]],
+    ["width", []],
+    ["height", []]
+  ]
+}
