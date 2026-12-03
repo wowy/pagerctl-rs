@@ -6,12 +6,18 @@ on:
   pull_request:
 
 # No job sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
+#
+# The asset builder links the system FreeType, and atlases need 2.14 or newer to match
+# upstream's. ubuntu-latest is Ubuntu 26.04, with 2.14.2; pagerctl-assets refuses an older one,
+# and the test job's atlas comparison catches a newer one that renders differently.
 
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Install FreeType
+        run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -34,11 +40,45 @@ jobs:
           repository: pineapple-pager-projects/pagerctl.py
           ref: ${{ steps.upstream.outputs.rev }}
           path: pagerctl.py
+      - name: Install FreeType
+        run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: pagerctl-rs
       - run: cargo test --workspace
+        working-directory: pagerctl-rs
+
+  # pagerctl-assets against upstream's tools/build_assets.py on synthetic images and themes:
+  # every .r565, .nbg and .nspr must be byte-identical. (Atlases are compared with upstream's
+  # committed ones by the test job.)
+  assets-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pagerctl-rs
+      - name: Read pinned upstream revision
+        id: upstream
+        run: echo "rev=$(cat pagerctl-rs/tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: pineapple-pager-projects/pagerctl.py
+          ref: ${{ steps.upstream.outputs.rev }}
+          path: pagerctl.py
+      - name: Install FreeType
+        run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
+      - name: Install Pillow and numpy
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install --quiet --only-binary=:all: pillow==13.0.0 numpy==2.5.5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pagerctl-rs
+      - run: cargo build --release -p pagerctl-assets
+        working-directory: pagerctl-rs
+      - run: '"$RUNNER_TEMP/py/bin/python" -I tools/parity/assets_parity.py target/release/pagerctl-assets'
         working-directory: pagerctl-rs
 
   device:
@@ -93,15 +133,17 @@ jobs:
           repository: pineapple-pager-projects/pagerctl.py
           ref: ${{ steps.upstream.outputs.rev }}
           path: upstream-pagerctl.py
+      # Packaged outside target/: rust-cache saves target/, pruned, and a partial payload restored
+      # by a later run would make package-payload.sh refuse to replace it.
       - name: Package the demo payload
         env:
           PAGERCTL_PY_REPO: ${{ github.workspace }}/upstream-pagerctl.py
-        run: tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" target/payload/pagerctl-rs
+        run: tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" "$RUNNER_TEMP/payload/pagerctl-rs"
       # Every wait for a button returns at once when input has ended, so in fake mode the demo
       # runs all eight sections unattended, with the payload's fonts and image.
       - name: Run the packaged demo in fake mode under qemu-mipsel (24KEc)
         shell: bash
-        working-directory: target/payload/pagerctl-rs
+        working-directory: ${{ runner.temp }}/payload/pagerctl-rs
         env:
           PAGERCTL_FAKE: "1"
           QEMU_CPU: 24KEc
@@ -110,8 +152,8 @@ jobs:
           grep -qx 'Done!' "$RUNNER_TEMP/demo.log"
       # A tarball, because artifact zips drop the executable bit.
       - name: Archive the payload
-        run: tar -C target/payload -czf target/pagerctl-rs-payload.tar.gz pagerctl-rs
+        run: tar -C "$RUNNER_TEMP/payload" -czf "$RUNNER_TEMP/pagerctl-rs-payload.tar.gz" pagerctl-rs
       - uses: actions/upload-artifact@v7
         with:
           name: pagerctl-rs-payload-${{ env.MIPS_TARGET }}
-          path: target/pagerctl-rs-payload.tar.gz
+          path: ${{ runner.temp }}/pagerctl-rs-payload.tar.gz
