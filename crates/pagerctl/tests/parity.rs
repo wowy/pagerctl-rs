@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pagerctl::{
-    Color, Config, FRAME_SIZE, FakeBackend, Font, NATIVE_HEIGHT, NATIVE_WIDTH, Pager, Rotation,
+    Color, Config, FRAME_SIZE, FakeBackend, Font, Image, NATIVE_HEIGHT, NATIVE_WIDTH, Pager,
+    Rotation,
 };
 use serde_json::Value;
 
@@ -94,30 +95,34 @@ const MODULE_DIR: &str = "payloads/user/utilities/pagerctl";
 struct Scene {
     name: String,
     ops: Vec<Op>,
-    /// Names of the scene's synthetic atlases, which render_py.py writes.
+    /// Names of the scene's synthetic atlases and images, which render_py.py writes.
     atlases: HashSet<String>,
+    images: HashSet<String>,
     /// Whether the built-in font (upstream's Arial.fatlas) is available.
     builtin_font: bool,
 }
 
-/// Fonts by scene name: the scene's synthetic atlases, else upstream's fonts/, loaded once per
-/// scene as pagerctl.py caches atlases per Pager.
-struct Fonts<'a> {
+/// Fonts and images by scene name: the scene's synthetic ones, else upstream's fonts/ and
+/// images/, each made once per scene as pagerctl.py caches atlases and blobs per Pager.
+struct Assets<'a> {
     scene: &'a Scene,
     atlas_dir: PathBuf,
-    upstream_dir: PathBuf,
-    loaded: HashMap<String, Font>,
+    image_dir: PathBuf,
+    upstream_fonts: PathBuf,
+    upstream_images: PathBuf,
+    fonts: HashMap<String, Font>,
+    images: HashMap<String, Image>,
 }
 
-impl Fonts<'_> {
-    fn get(&mut self, name: &str) -> Font {
+impl Assets<'_> {
+    fn font(&mut self, name: &str) -> Font {
         let dir = if self.scene.atlases.contains(name) {
             &self.atlas_dir
         } else {
-            &self.upstream_dir
+            &self.upstream_fonts
         };
         let path = dir.join(format!("{name}.ttf"));
-        self.loaded
+        self.fonts
             .entry(name.to_owned())
             .or_insert_with(|| {
                 Font::load(&path)
@@ -125,6 +130,24 @@ impl Fonts<'_> {
             })
             .clone()
     }
+
+    fn image(&mut self, name: &str) -> Image {
+        let dir = if self.scene.images.contains(name) {
+            &self.image_dir
+        } else {
+            &self.upstream_images
+        };
+        let path = dir.join(name);
+        self.images
+            .entry(name.to_owned())
+            .or_insert_with(|| Image::new(path))
+            .clone()
+    }
+}
+
+/// pagerctl.py's 0 for success and -1 for failure.
+fn status(r: std::io::Result<()>) -> Value {
+    if r.is_ok() { 0 } else { -1 }.into()
 }
 
 /// One scene op, parsed and range-checked when the scene loads.
@@ -155,6 +178,16 @@ enum Op {
     DrawTextCentered(i32, String, Color, i32),
     TextWidth(String, i32),
     DrawNumber(i32, i32, i64, Color, i32),
+    /// `draw_image_file_scaled`, and `draw_image_file_scaled_rotated`, whose rotation argument
+    /// pagerctl.py ignores: 0 or -1.
+    DrawImageFileScaled(i32, i32, i32, i32, String),
+    /// `draw_image_file`: 0 or -1.
+    DrawImageFile(i32, i32, String),
+    GetImageInfo(String),
+    /// `draw_image`: no return value.
+    DrawImage(i32, i32, String),
+    /// `draw_image_scaled` and `draw_image_scaled_rotated`: no return value.
+    DrawImageScaled(i32, i32, i32, i32, String),
 }
 
 /// An op's arguments, read in order.
@@ -206,6 +239,17 @@ impl Args<'_> {
             Some((1, Some(Value::String(name)))) => Ok(name.clone()),
             _ => Err(format!(
                 "{v} is not a font argument {{\"font\": \"<name>\"}}"
+            )),
+        }
+    }
+
+    /// An image argument, `{"image": "<name>"}`.
+    fn image(&mut self) -> Result<String, String> {
+        let v = self.0.next().ok_or("too few arguments")?;
+        match v.as_object().map(|o| (o.len(), o.get("image"))) {
+            Some((1, Some(Value::String(name)))) => Ok(name.clone()),
+            _ => Err(format!(
+                "{v} is not an image argument {{\"image\": \"<name>\"}}"
             )),
         }
     }
@@ -297,6 +341,26 @@ impl Op {
             "draw_number" => {
                 Self::DrawNumber(a.i32()?, a.i32()?, a.int()?, a.color()?, a.i32_or(1)?)
             }
+            "draw_image_file_scaled" => {
+                Self::DrawImageFileScaled(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.image()?)
+            }
+            "draw_image_file_scaled_rotated" => {
+                let op =
+                    Self::DrawImageFileScaled(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.image()?);
+                a.i32_or(0)?; // rotation, ignored
+                op
+            }
+            "draw_image_file" => Self::DrawImageFile(a.i32()?, a.i32()?, a.image()?),
+            "get_image_info" => Self::GetImageInfo(a.image()?),
+            "draw_image" => Self::DrawImage(a.i32()?, a.i32()?, a.image()?),
+            "draw_image_scaled" => {
+                Self::DrawImageScaled(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.image()?)
+            }
+            "draw_image_scaled_rotated" => {
+                let op = Self::DrawImageScaled(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.image()?);
+                a.i32_or(0)?; // rotation, ignored
+                op
+            }
             other => return Err(format!("{other} has no Rust mapping in Op::parse yet")),
         };
         a.done()?;
@@ -304,20 +368,22 @@ impl Op {
     }
 
     /// Runs the op through the Rust API, returning what pagerctl.py's method would return.
-    fn apply(&self, p: &mut Pager<FakeBackend>, fonts: &mut Fonts) -> Value {
+    fn apply(&self, p: &mut Pager<FakeBackend>, assets: &mut Assets) -> Value {
         match *self {
             Self::DrawTtf(x, y, ref text, c, ref font, size) => {
-                return p.draw_ttf(x, y, text, c, &fonts.get(font), size).into();
+                return p.draw_ttf(x, y, text, c, &assets.font(font), size).into();
             }
             Self::TtfWidth(ref text, ref font, size) => {
-                return p.ttf_width(text, &fonts.get(font), size).into();
+                return p.ttf_width(text, &assets.font(font), size).into();
             }
-            Self::TtfHeight(ref font, size) => return p.ttf_height(&fonts.get(font), size).into(),
+            Self::TtfHeight(ref font, size) => {
+                return p.ttf_height(&assets.font(font), size).into();
+            }
             Self::DrawTtfCentered(y, ref text, c, ref font, size) => {
-                p.draw_ttf_centered(y, text, c, &fonts.get(font), size)
+                p.draw_ttf_centered(y, text, c, &assets.font(font), size)
             }
             Self::DrawTtfRight(y, ref text, c, ref font, size, pad) => {
-                p.draw_ttf_right(y, text, c, &fonts.get(font), size, pad)
+                p.draw_ttf_right(y, text, c, &assets.font(font), size, pad)
             }
             Self::DrawText(x, y, ref text, c, size) => {
                 return p.draw_text(x, y, text, c, size).into();
@@ -326,6 +392,24 @@ impl Op {
             Self::DrawTextCentered(y, ref text, c, size) => p.draw_text_centered(y, text, c, size),
             Self::TextWidth(ref text, size) => return p.text_width(text, size).into(),
             Self::DrawNumber(x, y, n, c, size) => return p.draw_number(x, y, n, c, size).into(),
+            Self::DrawImageFileScaled(x, y, w, h, ref img) => {
+                return status(p.draw_image_scaled(x, y, w, h, &assets.image(img)));
+            }
+            Self::DrawImageFile(x, y, ref img) => {
+                return status(p.draw_image(x, y, &assets.image(img)));
+            }
+            Self::GetImageInfo(ref img) => {
+                return match assets.image(img).size() {
+                    Some((w, h)) => serde_json::json!([w, h]),
+                    None => Value::Null,
+                };
+            }
+            Self::DrawImage(x, y, ref img) => {
+                let _ = p.draw_image(x, y, &assets.image(img));
+            }
+            Self::DrawImageScaled(x, y, w, h, ref img) => {
+                let _ = p.draw_image_scaled(x, y, w, h, &assets.image(img));
+            }
             Self::Clear(c) => p.clear(c),
             Self::Flip => p.flip().unwrap(),
             Self::SetRotation(r) => p.set_rotation(r),
@@ -362,7 +446,8 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
             let obj = v.as_object().expect("scene is an object");
             for key in obj.keys() {
                 assert!(
-                    ["description", "ops", "atlases", "builtin_font"].contains(&key.as_str()),
+                    ["description", "ops", "atlases", "builtin_font", "images"]
+                        .contains(&key.as_str()),
                     "{}: unknown key {key}",
                     path.display()
                 );
@@ -372,6 +457,16 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
                 .map(|a| {
                     a.as_object()
                         .expect("atlases is an object")
+                        .keys()
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let images = obj
+                .get("images")
+                .map(|a| {
+                    a.as_object()
+                        .expect("images is an object")
                         .keys()
                         .cloned()
                         .collect()
@@ -404,6 +499,7 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
                 name,
                 ops,
                 atlases,
+                images,
                 builtin_font,
             };
             (path, scene)
@@ -418,25 +514,27 @@ struct Rendered {
 }
 
 fn render_rust(scene: &Scene, repo: &Path, py_out: &Path) -> Rendered {
-    let upstream_dir = repo.join(MODULE_DIR).join("fonts");
-    let mut fonts = Fonts {
+    let mut assets = Assets {
         scene,
         atlas_dir: py_out.join("atlases").join(&scene.name),
-        upstream_dir,
-        loaded: HashMap::new(),
+        image_dir: py_out.join("images").join(&scene.name),
+        upstream_fonts: repo.join(MODULE_DIR).join("fonts"),
+        upstream_images: repo.join(MODULE_DIR).join("images"),
+        fonts: HashMap::new(),
+        images: HashMap::new(),
     };
     let fake = FakeBackend::new();
     let mut p = Pager::with_backend(fake.clone(), Config::default());
     // pagerctl.py finds fonts/Arial.fatlas next to its module, whatever the scene's own atlases
     // are called; the Rust side is told.
     let builtin = scene.builtin_font.then(|| {
-        Font::load(fonts.upstream_dir.join("Arial.ttf")).expect("upstream fonts/Arial.fatlas")
+        Font::load(assets.upstream_fonts.join("Arial.ttf")).expect("upstream fonts/Arial.fatlas")
     });
     p.set_default_font(builtin);
     let returns = scene
         .ops
         .iter()
-        .map(|op| op.apply(&mut p, &mut fonts))
+        .map(|op| op.apply(&mut p, &mut assets))
         .collect();
     drop(p);
     Rendered {

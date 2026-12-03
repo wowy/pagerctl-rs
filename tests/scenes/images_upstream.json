@@ -1,0 +1,12 @@
+{
+  "description": "Upstream's test image: its .r565 size and its one prewarm blob (284x160 at 270°), which the demo draws; at 0° there is no blob.",
+  "ops": [
+    ["get_image_info", [{"image": "test_image.jpg"}]],
+    ["draw_image_file_scaled", [98, 50, 284, 160, {"image": "test_image.jpg"}]],
+    ["draw_image_file_scaled", [98, 50, 160, 284, {"image": "test_image.jpg"}]],
+    ["set_rotation", [0]],
+    ["draw_image_file_scaled", [0, 0, 284, 160, {"image": "test_image.jpg"}]],
+    ["set_rotation", [270]],
+    ["flip", []]
+  ]
+}
