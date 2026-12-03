@@ -11,7 +11,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -23,13 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Same sibling layout as a local checkout: pagerctl-rs/ next to pagerctl.py/.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: pagerctl-rs
       - name: Read pinned upstream revision
         id: upstream
         run: echo "rev=$(cat pagerctl-rs/tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: pineapple-pager-projects/pagerctl.py
           ref: ${{ steps.upstream.outputs.rev }}
@@ -44,7 +44,7 @@ jobs:
   device:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # GITHUB_ENV takes only KEY=VALUE lines, so leave out the file's comments.
       - name: Read pinned toolchain
         run: grep -E '^[A-Z_]+=' tools/toolchain.env >> "$GITHUB_ENV"
@@ -52,6 +52,8 @@ jobs:
         with:
           toolchain: ${{ env.NIGHTLY }}
           components: rust-src
+      # Its newest release (v2.2.1) still targets Node 20, so this step carries a deprecation
+      # warning until setup-zig moves to Node 24.
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -70,7 +72,7 @@ jobs:
           bin="target/$MIPS_TARGET/release/mips-smoke"
           file "$bin"
           ls -l "$bin"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mips-smoke-${{ env.MIPS_TARGET }}
           path: target/${{ env.MIPS_TARGET }}/release/mips-smoke
