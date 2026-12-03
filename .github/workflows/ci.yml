@@ -73,7 +73,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ env.NIGHTLY }}-${{ env.ZIG_VERSION }}
-      - name: Tests and smoke binary under qemu-mipsel (24KEc)
+      - name: Tests, smoke binary and demo build under qemu-mipsel (24KEc)
         run: tools/mips-test.sh
       - name: Report smoke binary
         run: |
@@ -84,3 +84,34 @@ jobs:
         with:
           name: mips-smoke-${{ env.MIPS_TARGET }}
           path: target/${{ env.MIPS_TARGET }}/release/mips-smoke
+      # The payload takes its fonts and test image from pagerctl.py at the pinned revision.
+      - name: Read pinned upstream revision
+        id: upstream
+        run: echo "rev=$(cat tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: pineapple-pager-projects/pagerctl.py
+          ref: ${{ steps.upstream.outputs.rev }}
+          path: upstream-pagerctl.py
+      - name: Package the demo payload
+        env:
+          PAGERCTL_PY_REPO: ${{ github.workspace }}/upstream-pagerctl.py
+        run: tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" target/payload/pagerctl-rs
+      # Every wait for a button returns at once when input has ended, so in fake mode the demo
+      # runs all eight sections unattended, with the payload's fonts and image.
+      - name: Run the packaged demo in fake mode under qemu-mipsel (24KEc)
+        shell: bash
+        working-directory: target/payload/pagerctl-rs
+        env:
+          PAGERCTL_FAKE: "1"
+          QEMU_CPU: 24KEc
+        run: |
+          timeout 300 qemu-mipsel ./pagerctl-demo | tee "$RUNNER_TEMP/demo.log"
+          grep -qx 'Done!' "$RUNNER_TEMP/demo.log"
+      # A tarball, because artifact zips drop the executable bit.
+      - name: Archive the payload
+        run: tar -C target/payload -czf target/pagerctl-rs-payload.tar.gz pagerctl-rs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pagerctl-rs-payload-${{ env.MIPS_TARGET }}
+          path: target/pagerctl-rs-payload.tar.gz

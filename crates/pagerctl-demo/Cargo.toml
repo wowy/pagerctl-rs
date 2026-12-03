@@ -1,0 +1,12 @@
+[package]
+name = "pagerctl-demo"
+version = "0.1.0"
+description = "Feature demo for pagerctl-rs on the WiFi Pineapple Pager: a port of pagerctl.py's demo.py"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+pagerctl = { path = "../pagerctl" }

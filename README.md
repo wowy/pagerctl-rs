@@ -5,18 +5,43 @@ input and hardware library for the WiFi Pineapple Pager. The Python library is t
 implementation: this port aims for the same pixels and the same side effects, behind an idiomatic
 Rust API.
 
-**Status:** phase 6, hardware. The library draws rectangles, lines, circles, text from
+**Status:** phase 7, demo and payload. The library draws rectangles, lines, circles, text from
 `.fatlas` glyph atlases, and prewarmed `.nbg`/`.nspr` images at every rotation, matching
 pagerctl.py pixel for pixel; reads the buttons on a background thread; and drives the LEDs,
 buzzer, backlight, ringtones, vibration and status LED, with the same firmware commands and sysfs
-writes. `Pager::open()` runs on the device, or off it with `PAGERCTL_FAKE=1`. The demo and payload
-come next.
+writes. `pagerctl-demo` ports pagerctl.py's demo and ships as a payload. Assets are still built
+with upstream's `build_assets.py`; a Rust port of it comes next.
+
+## Using the library
+
+```rust
+use pagerctl::{Color, Font, Pager};
+
+fn main() -> std::io::Result<()> {
+    // On the device; or off it, in memory, with PAGERCTL_FAKE=1.
+    let mut p = Pager::open()?;
+    let roboto = Font::load("fonts/Roboto-Regular.ttf")?; // reads fonts/Roboto-Regular.fatlas
+    p.clear(Color::rgb(0, 0, 51));
+    p.draw_ttf_centered(90, "Hello, Pager", Color::YELLOW, &roboto, 24.0);
+    p.flip()?;
+    p.wait_button(); // any button; returns at once if there is no input
+    Ok(())
+} // dropping the Pager stops input and releases the UI
+```
+
+Fonts and images are the files pagerctl.py uses, built on a host by upstream's
+`tools/build_assets.py`: a `.fatlas` atlas per font, and an `.r565` plus prewarmed
+`prewarm/<name>.<w>x<h>.r<rot>.nbg`/`.nspr` blobs per image. The library reads only those, never
+the `.ttf` or source image. `crates/pagerctl-demo` uses every part of the API.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `crates/pagerctl` | the library |
+| `crates/pagerctl-demo` | port of pagerctl.py's `demo.py` |
+| `payload/` | the demo's Pager payload (`payload.sh`) and how to install it |
+| `tools/package-payload.sh` | assembles the payload: binary, `payload.sh`, and upstream's fonts and test image |
 | `crates/mips-smoke` | toolchain smoke test: run after any nightly, Zig or relocation-model change |
 | `tools/toolchain.env` | pinned nightly, Zig version and target for the device build |
 | `tools/mips-test.sh` | builds the device crates' tests for mipsel and runs them under qemu-mipsel (Linux) |
@@ -87,8 +112,12 @@ there needs no change here:
 rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
 cargo install cargo-zigbuild --locked
 cargo "+$NIGHTLY" zigbuild --release -Z build-std=std,panic_abort \
-  --target "$MIPS_TARGET" -p mips-smoke
+  --target "$MIPS_TARGET" -p pagerctl-demo
+tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" target/payload/pagerctl-rs
 ```
+
+`payload/README.md` covers installing and running it. CI's `device` job builds the same payload,
+runs it unattended in fake mode under qemu-mipsel, and uploads it as an artifact.
 
 Always pass `-p` with device crates only, never `--workspace`: host-only crates are not meant to
 build for MIPS.
