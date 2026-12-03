@@ -1,10 +1,12 @@
 //! The [`Pager`] handle: back buffer, frame flip and the UI takeover lifecycle.
 
 use std::io;
+use std::time::{Duration, Instant};
 
 use crate::backend::Backend;
 use crate::color::Color;
 use crate::geom::Rotation;
+use crate::input::{ButtonState, Buttons, Event, Input};
 use crate::text::DefaultFont;
 use crate::{FRAME_SIZE, NATIVE_HEIGHT, NATIVE_WIDTH};
 
@@ -39,16 +41,21 @@ pub struct Pager<B: Backend> {
     rotation: Rotation,
     own_takeover: bool,
     pub(crate) default_font: DefaultFont,
+    input: Input,
 }
 
 impl<B: Backend> Pager<B> {
     /// Starts a session on `backend`: takes over the UI unless `config` says the launcher holds
-    /// it, then starts at 270° with a black back buffer.
+    /// it, starts at 270° with a black back buffer, and starts reading buttons if the backend
+    /// has input.
     pub fn with_backend(mut backend: B, config: Config) -> Self {
+        // Ticks count from here, before the takeover, as pagerctl.py's start in __init__.
+        let start = Instant::now();
         let own_takeover = !config.external_takeover;
         if own_takeover {
             backend.run_cmd(&["UI_TAKEOVER"]);
         }
+        let input = Input::new(start, backend.open_input());
         Self {
             backend,
             back: vec![0; NATIVE_WIDTH * NATIVE_HEIGHT],
@@ -56,7 +63,55 @@ impl<B: Backend> Pager<B> {
             rotation: Rotation::default(),
             own_takeover,
             default_font: DefaultFont::default(),
+            input,
         }
+    }
+
+    /// Milliseconds since the `Pager` started (pagerctl.py's `get_ticks`).
+    pub fn get_ticks(&self) -> u64 {
+        self.input.ms()
+    }
+
+    pub fn delay(&self, ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    /// Sleeps 16 ms, about one 60 Hz frame, and returns [`get_ticks`](Self::get_ticks).
+    pub fn frame_sync(&self) -> u64 {
+        self.delay(16);
+        self.get_ticks()
+    }
+
+    /// Blocks until a button is pressed and returns it, discarding releases on the way.
+    ///
+    /// Returns no buttons once input has ended with nothing queued: when the backend has no
+    /// input, or the device stopped delivering. pagerctl.py would wait forever there instead.
+    pub fn wait_button(&self) -> Buttons {
+        self.input.wait_button()
+    }
+
+    /// The buttons held now, and those pressed and released since the last call.
+    pub fn poll_input(&self) -> ButtonState {
+        self.input.poll()
+    }
+
+    /// The oldest queued press or release, if any. The queue keeps the last 128.
+    pub fn get_input_event(&self) -> Option<Event> {
+        self.input.next_event()
+    }
+
+    pub fn has_input_events(&self) -> bool {
+        self.input.has_events()
+    }
+
+    /// The buttons held now, leaving [`poll_input`](Self::poll_input)'s state alone.
+    pub fn peek_buttons(&self) -> Buttons {
+        self.input.held()
+    }
+
+    /// Drops queued events and the pressed and released sets; held buttons stay held.
+    pub fn clear_input_events(&self) {
+        self.input.clear();
     }
 
     pub fn rotation(&self) -> Rotation {
@@ -101,6 +156,8 @@ impl<B: Backend> Pager<B> {
 
 impl<B: Backend> Drop for Pager<B> {
     fn drop(&mut self) {
+        // As pagerctl.py's cleanup(): stop input, then release the UI.
+        self.input.stop();
         if self.own_takeover {
             self.backend.run_cmd(&["UI_RELEASE"]);
         }
@@ -116,6 +173,33 @@ mod tests {
     fn pager_can_be_shared_between_threads() {
         fn assert_sync<T: Sync + Send>() {}
         assert_sync::<Pager<FakeBackend>>();
+    }
+
+    #[test]
+    fn buttons_reach_the_pager_and_drop_stops_the_reader() {
+        use std::io::Write;
+        let fake = FakeBackend::new();
+        let (rx, mut tx) = std::io::pipe().unwrap();
+        fake.set_input(rx);
+        let p = Pager::with_backend(fake.clone(), Config::default());
+        let mut press = [0u8; 16];
+        press[8] = 1; // EV_KEY
+        press[10..12].copy_from_slice(&305u16.to_le_bytes()); // BTN_A
+        press[12] = 1;
+        tx.write_all(&press).unwrap();
+        assert_eq!(p.wait_button(), Buttons::A);
+        assert_eq!(p.peek_buttons(), Buttons::A);
+        // The pipe is still open, so dropping must wake the reader to join it.
+        drop(p);
+        assert_eq!(fake.commands(), [["UI_TAKEOVER"], ["UI_RELEASE"]]);
+        drop(tx);
+    }
+
+    #[test]
+    fn without_input_wait_button_returns_at_once() {
+        let p = Pager::with_backend(FakeBackend::new(), Config::default());
+        assert_eq!(p.wait_button(), Buttons::empty());
+        assert_eq!(p.poll_input(), ButtonState::default());
     }
 
     #[test]

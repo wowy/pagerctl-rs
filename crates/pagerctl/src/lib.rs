@@ -19,6 +19,7 @@ pub use color::Color;
 pub use font::Font;
 pub use geom::Rotation;
 pub use image::Image;
+pub use input::{ButtonState, Buttons, Event, EventKind};
 pub use pager::{Config, Pager};
 
 /// Width of the panel in native pixels (the framebuffer's row length).

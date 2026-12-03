@@ -5,9 +5,10 @@ input and hardware library for the WiFi Pineapple Pager. The Python library is t
 implementation: this port aims for the same pixels and the same side effects, behind an idiomatic
 Rust API.
 
-**Status:** phase 4, images. The library draws rectangles, lines, circles, text from `.fatlas`
+**Status:** phase 5, input. The library draws rectangles, lines, circles, text from `.fatlas`
 glyph atlases, and prewarmed `.nbg`/`.nspr` images at every rotation, matching pagerctl.py pixel
-for pixel; input comes next.
+for pixel, and reads the buttons on a background thread; the hardware side effects (LEDs, sound,
+backlight) and the device backend come next.
 
 ## Layout
 
