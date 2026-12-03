@@ -10,13 +10,23 @@ A scene is a JSON object:
 Each op is a public Pager method name and its positional arguments, or a property (such as
 width) with no arguments, whose value is recorded. A font argument is {"font": "<name>"}: the
 scene's own atlas of that name, or else <name>.ttf in upstream's fonts/ (only its .fatlas is
-read). Optional keys:
+read). An image argument is {"image": "<name>"}: the scene's own image of that name, or else
+<name> in upstream's images/. Optional keys:
 
     "atlases": {"<name>": [{"rot": 0, "sizes": [{"size": 10, "line_h": 12, "ascent": 0,
                  "glyphs": [[codepoint, advance, rows, [[row, col, len], ...]], ...]}]}]}
         synthetic .fatlas files, written to <out>/atlases/<scene>/<name>.fatlas
     "builtin_font": false
         no built-in font: draw_text and friends fall back as if no Arial.fatlas were found
+    "images": {"<name>": {"r565": [w, h], "r565_magic": "R565", "blobs": [
+                 {"kind": "nbg" | "nspr", "w": 40, "h": 30, "rot": 270, "rows": .., "cols": ..,
+                  "seed": 0, "mask": "disc" | "stripes" | "full" | "none",
+                  "runs": [[row, col, len], ...], "magic": "NBG1", "empty": false}]}}
+        synthetic image files under <out>/images/<scene>/: <name>.r565 if "r565" is given, and
+        prewarm/<name>.<w>x<h>.r<rot>.<kind> per blob. rows and cols default to the native shape
+        of a w x h image at rot. Pixels are a gradient of row, column and seed. An .nspr's runs
+        are the mask's opaque spans per row, then any extra "runs" (which may leave the sprite).
+        "magic" overrides the file's magic and "empty" writes an empty file, for fallback cases.
 
 Every scene runs on a fresh Pager in PAGERCTL_FAKE mode, between init() and cleanup(). For a
 scene named <name> this writes:
@@ -35,7 +45,7 @@ import sys
 from pathlib import Path
 
 MODULE_DIR = Path("payloads/user/utilities/pagerctl")
-SCENE_KEYS = {"description", "ops", "atlases", "builtin_font"}
+SCENE_KEYS = {"description", "ops", "atlases", "builtin_font", "images"}
 
 
 def load_scene(path):
@@ -56,7 +66,39 @@ def load_scene(path):
             raise SystemExit(f"{path}: op must be [name, [args...]], got {op!r}")
         if op[0].startswith("_"):
             raise SystemExit(f"{path}: {op[0]} is not a public method")
+    check_images(path, scene.get("images", {}))
     return scene
+
+
+IMAGE_KEYS = {"r565", "r565_magic", "blobs"}
+BLOB_KEYS = {"kind", "w", "h", "rot", "rows", "cols", "seed", "mask", "runs", "magic", "empty"}
+MASKS = {"disc", "stripes", "full", "none"}
+
+
+def check_images(path, images):
+    """Rejects image specs that would quietly test less than they say."""
+    def fail(msg):
+        raise SystemExit(f"{path}: {msg}")
+    for name, spec in images.items():
+        if "/" in name or name in ("", ".", ".."):
+            fail(f"image {name!r}: a file name, no directories")
+        if set(spec) - IMAGE_KEYS:
+            fail(f"image {name}: unknown keys {sorted(set(spec) - IMAGE_KEYS)}")
+        if "r565_magic" in spec and "r565" not in spec:
+            fail(f"image {name}: r565_magic without r565")
+        for blob in spec.get("blobs", []):
+            if set(blob) - BLOB_KEYS:
+                fail(f"image {name}: unknown blob keys {sorted(set(blob) - BLOB_KEYS)}")
+            if blob.get("kind") not in ("nbg", "nspr") or not {"w", "h", "rot"} <= set(blob):
+                fail(f"image {name}: a blob needs kind nbg or nspr, w, h and rot")
+            if blob["kind"] == "nbg" and ("mask" in blob or "runs" in blob):
+                fail(f"image {name}: mask and runs are for nspr blobs")
+            if "mask" in blob and blob["mask"] not in MASKS:
+                fail(f"image {name}: unknown mask {blob['mask']!r}")
+            rows = blob.get("rows", blob["w"] if blob["rot"] in (90, 270) else blob["h"])
+            for run in blob.get("runs", []):
+                if len(run) != 3 or not 0 <= run[0] < rows:
+                    fail(f"image {name}: run {run} is not [row, col, len] with row in 0..{rows}")
 
 
 def write_atlas(path, rotations):
@@ -75,9 +117,77 @@ def write_atlas(path, rotations):
     path.write_bytes(b"".join(out))
 
 
-def resolve_args(args, fonts):
-    """Replaces each {"font": name} argument with a font path."""
-    return [fonts(a["font"]) if isinstance(a, dict) and set(a) == {"font"} else a for a in args]
+def gradient(r, c, seed):
+    """The test pattern's RGB565 pixel at native (r, c)."""
+    red, green, blue = (r * 4) & 0xFF, (c * 4) & 0xFF, (seed * 64 + 32) & 0xFF
+    return ((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3)
+
+
+def opaque(mask, r, c, nr, nc):
+    if mask == "full":
+        return True
+    if mask == "none":
+        return False
+    if mask == "disc":
+        return (2 * r + 1 - nr) ** 2 + (2 * c + 1 - nc) ** 2 <= min(nr, nc) ** 2
+    if mask == "stripes":
+        return (c // 3 + r // 5) % 2 == 0
+    raise SystemExit(f"unknown mask {mask!r}")
+
+
+def write_images(image_dir, images):
+    """Writes the scene's synthetic .r565 files and prewarm blobs (see the module docstring)."""
+    (image_dir / "prewarm").mkdir(parents=True, exist_ok=True)
+    for name, spec in images.items():
+        if "r565" in spec:
+            w, h = spec["r565"]
+            magic = spec.get("r565_magic", "R565").encode()
+            (image_dir / f"{name}.r565").write_bytes(
+                magic + struct.pack("<BHH", 1, w, h) + bytes(w * h * 2))
+        for blob in spec.get("blobs", []):
+            kind, w, h, rot = blob["kind"], blob["w"], blob["h"], blob["rot"]
+            path = image_dir / "prewarm" / f"{name}.{w}x{h}.r{rot}.{kind}"
+            if blob.get("empty"):
+                path.write_bytes(b"")
+                continue
+            landscape = rot in (90, 270)
+            nr = blob.get("rows", w if landscape else h)
+            nc = blob.get("cols", h if landscape else w)
+            seed = blob.get("seed", 0)
+            magic = blob.get("magic", "NBG1" if kind == "nbg" else "NSPR").encode()
+            out = [magic, struct.pack("<HHH", rot, nr, nc)]
+            if kind == "nbg":
+                out.extend(struct.pack("<H", gradient(r, c, seed))
+                           for r in range(nr) for c in range(nc))
+            else:
+                extra = blob.get("runs", [])
+                for r in range(nr):
+                    runs, c = [], 0
+                    while c < nc:
+                        if opaque(blob.get("mask", "full"), r, c, nr, nc):
+                            s = c
+                            while c < nc and opaque(blob.get("mask", "full"), r, c, nr, nc):
+                                c += 1
+                            runs.append((s, c - s))
+                        else:
+                            c += 1
+                    runs += [(col, ln) for row, col, ln in extra if row == r]
+                    out.append(struct.pack("<H", len(runs)))
+                    for col, ln in runs:
+                        out.append(struct.pack("<HH", col, ln))
+                        out.extend(struct.pack("<H", gradient(r, col + i, seed)) for i in range(ln))
+            path.write_bytes(b"".join(out))
+
+
+def resolve_args(args, fonts, images):
+    """Replaces each {"font": name} or {"image": name} argument with a path."""
+    def resolve(a):
+        if isinstance(a, dict) and set(a) == {"font"}:
+            return fonts(a["font"])
+        if isinstance(a, dict) and set(a) == {"image"}:
+            return images(a["image"])
+        return a
+    return [resolve(a) for a in args]
 
 
 def call(p, path, name, args):
@@ -111,6 +221,7 @@ def main():
     pagerctl._run = record
 
     upstream_fonts = args.upstream / MODULE_DIR / "fonts"
+    upstream_images = args.upstream / MODULE_DIR / "images"
     args.out.mkdir(parents=True, exist_ok=True)
     for path in args.scenes:
         scene = load_scene(path)
@@ -122,13 +233,20 @@ def main():
         def fonts(name):
             return str((atlas_dir if name in atlases else upstream_fonts) / f"{name}.ttf")
 
+        image_dir = args.out / "images" / path.stem
+        scene_images = scene.get("images", {})
+        write_images(image_dir, scene_images)
+
+        def images(name):
+            return str((image_dir if name in scene_images else upstream_images) / name)
+
         commands.clear()
         p = pagerctl.Pager()
         if not scene.get("builtin_font", True):
             p._builtin_font = lambda: None
         if p.init() != 0:
             raise SystemExit(f"{path}: init() failed")
-        returns = [call(p, path, name, resolve_args(op_args, fonts))
+        returns = [call(p, path, name, resolve_args(op_args, fonts, images))
                    for name, op_args in scene["ops"]]
         surface = bytes(p._surface)
         p.cleanup()

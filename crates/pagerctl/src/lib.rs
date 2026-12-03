@@ -9,6 +9,7 @@ pub mod color;
 mod draw;
 pub mod font;
 pub mod geom;
+pub mod image;
 pub mod input;
 mod pager;
 mod text;
@@ -17,6 +18,7 @@ pub use backend::{Backend, FakeBackend};
 pub use color::Color;
 pub use font::Font;
 pub use geom::Rotation;
+pub use image::Image;
 pub use pager::{Config, Pager};
 
 /// Width of the panel in native pixels (the framebuffer's row length).

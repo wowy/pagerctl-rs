@@ -5,8 +5,9 @@ input and hardware library for the WiFi Pineapple Pager. The Python library is t
 implementation: this port aims for the same pixels and the same side effects, behind an idiomatic
 Rust API.
 
-**Status:** phase 3, fonts. The library draws rectangles, lines, circles and text from `.fatlas`
-glyph atlases at every rotation, matching pagerctl.py pixel for pixel; images come next.
+**Status:** phase 4, images. The library draws rectangles, lines, circles, text from `.fatlas`
+glyph atlases, and prewarmed `.nbg`/`.nspr` images at every rotation, matching pagerctl.py pixel
+for pixel; input comes next.
 
 ## Layout
 
@@ -51,10 +52,11 @@ The test needs `python3` (standard library only) and the pagerctl.py checkout ne
 `tools/parity/UPSTREAM_REV`. Without a checkout, the test skips locally and fails in CI. To add an
 op, map it in `Op` in `parity.rs`.
 
-Text scenes use the fonts in the upstream checkout, `Arial` included as the built-in font, and
-nothing from them is committed here. A font argument is `{"font": "Roboto-Regular"}`. Edge cases
-the upstream fonts don't cover use synthetic atlases, declared in the scene as JSON and written by
-`render_py.py`; its docstring has the format.
+Text and image scenes use the fonts and the test image in the upstream checkout, `Arial`
+included as the built-in font, and nothing from them is committed here. A font argument is
+`{"font": "Roboto-Regular"}` and an image argument `{"image": "test_image.jpg"}`. Edge cases the
+upstream assets don't cover use synthetic atlases and images, declared in the scene as JSON and
+written by `render_py.py`; its docstring has the format.
 
 ## Building for the Pager
 
