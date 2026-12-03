@@ -7,12 +7,13 @@ on:
 
 # No job sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
 #
-# Jobs that build pagerctl-assets run on Ubuntu 26.04 for its FreeType (2.14.2): the asset
-# builder links the system library, and atlases need 2.14 or newer to match upstream's.
+# The asset builder links the system FreeType, and atlases need 2.14 or newer to match
+# upstream's. ubuntu-latest is Ubuntu 26.04, with 2.14.2; pagerctl-assets refuses an older one,
+# and the test job's atlas comparison catches a newer one that renders differently.
 
 jobs:
   lint:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Install FreeType
@@ -25,7 +26,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       # Same sibling layout as a local checkout: pagerctl-rs/ next to pagerctl.py/.
       - uses: actions/checkout@v7
@@ -52,7 +53,7 @@ jobs:
   # every .r565, .nbg and .nspr must be byte-identical. (Atlases are compared with upstream's
   # committed ones by the test job.)
   assets-parity:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
