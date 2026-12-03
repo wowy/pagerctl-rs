@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/pagerctl", "crates/mips-smoke"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/wowy/pagerctl-rs"
+
+[workspace.dependencies]
+libc = "0.2"
+
+# The device binary is copied onto a small flash part, so optimise for size.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# No job sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # Same sibling layout as a local checkout: pagerctl-rs/ next to pagerctl.py/.
+      - uses: actions/checkout@v4
+        with:
+          path: pagerctl-rs
+      - name: Read pinned upstream revision
+        id: upstream
+        run: echo "rev=$(cat pagerctl-rs/tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: pineapple-pager-projects/pagerctl.py
+          ref: ${{ steps.upstream.outputs.rev }}
+          path: pagerctl.py
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pagerctl-rs
+      - run: cargo test --workspace
+        working-directory: pagerctl-rs
+
+  device:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read pinned toolchain
+        run: cat tools/toolchain.env >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.NIGHTLY }}
+          components: rust-src
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - name: Install qemu-user
+        run: sudo apt-get update && sudo apt-get install -y qemu-user
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.NIGHTLY }}-${{ env.ZIG_VERSION }}
+      - name: Tests and smoke binary under qemu-mipsel (24KEc)
+        run: tools/mips-test.sh
+      - name: Report smoke binary
+        run: |
+          bin="target/$MIPS_TARGET/release/mips-smoke"
+          file "$bin"
+          ls -l "$bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mips-smoke-${{ env.MIPS_TARGET }}
+          path: target/${{ env.MIPS_TARGET }}/release/mips-smoke

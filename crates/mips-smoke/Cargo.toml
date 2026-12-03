@@ -1,0 +1,13 @@
+[package]
+name = "mips-smoke"
+version = "0.0.0"
+description = "Toolchain smoke test for the Pager: proves a mipsel build links, starts a thread and agrees on the input_event layout"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+pagerctl = { path = "../pagerctl" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

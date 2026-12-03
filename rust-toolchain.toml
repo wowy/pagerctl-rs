@@ -1,0 +1,5 @@
+# Host development, lint and tests use stable. The mipsel device build needs nightly
+# (tier-3 target, -Z build-std); it names the pinned nightly from tools/toolchain.env explicitly.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
