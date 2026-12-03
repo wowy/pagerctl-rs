@@ -176,7 +176,7 @@ mod tests {
     }
 
     fn pager(rot: Rotation) -> Pager<FakeBackend> {
-        let mut p = Pager::with_backend(FakeBackend::new(), Config::default());
+        let mut p = Pager::with_backend(FakeBackend::new(), Config::default()).unwrap();
         p.set_rotation(rot);
         p
     }

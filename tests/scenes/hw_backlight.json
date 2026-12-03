@@ -1,0 +1,26 @@
+{
+  "description": "Backlight percentages, truncated toward zero, through the first of two backlight directories.",
+  "sysfs": {
+    "backlight/panel/max_brightness": "255\n",
+    "backlight/panel/brightness": "100\n",
+    "backlight/panel-2/max_brightness": "7\n",
+    "backlight/panel-2/brightness": "7\n"
+  },
+  "ops": [
+    ["get_max_brightness", []],
+    ["get_brightness", []],
+    ["set_brightness", [50]],
+    ["get_brightness", []],
+    ["screen_off", []],
+    ["get_brightness", []],
+    ["screen_on", []],
+    ["get_brightness", []],
+    ["set_brightness", [0]],
+    ["get_brightness", []],
+    ["set_brightness", [150]],
+    ["get_brightness", []],
+    ["set_brightness", [-10]],
+    ["get_brightness", []],
+    ["set_brightness", [33]]
+  ]
+}

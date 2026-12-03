@@ -1,0 +1,14 @@
+{
+  "description": "No LEDs, buzzer or backlight: LED and buzzer calls do nothing, brightness calls fail.",
+  "ops": [
+    ["led_set", ["a-button-led", 255]],
+    ["led_dpad", ["up", 16777215]],
+    ["led_all_off", []],
+    ["beep", [440, 1]],
+    ["get_brightness", []],
+    ["get_max_brightness", []],
+    ["set_brightness", [50]],
+    ["screen_off", []],
+    ["screen_on", []]
+  ]
+}

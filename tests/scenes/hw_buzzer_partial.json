@@ -1,0 +1,9 @@
+{
+  "description": "A buzzer with no brightness file: the frequency is written, then the beep gives up.",
+  "sysfs": {
+    "leds/buzzer/frequency": "0\n"
+  },
+  "ops": [
+    ["beep", [880, 1]]
+  ]
+}
