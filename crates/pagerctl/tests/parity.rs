@@ -11,12 +11,13 @@
 // The qemu-mipsel run has no Python and no upstream checkout.
 #![cfg(not(target_arch = "mips"))]
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pagerctl::{
-    Color, Config, FRAME_SIZE, FakeBackend, NATIVE_HEIGHT, NATIVE_WIDTH, Pager, Rotation,
+    Color, Config, FRAME_SIZE, FakeBackend, Font, NATIVE_HEIGHT, NATIVE_WIDTH, Pager, Rotation,
 };
 use serde_json::Value;
 
@@ -29,7 +30,7 @@ fn upstream_repo() -> Option<PathBuf> {
     let repo = std::env::var_os("PAGERCTL_PY_REPO")
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace_root().join("../pagerctl.py"));
-    let module = repo.join("payloads/user/utilities/pagerctl/pagerctl.py");
+    let module = repo.join(MODULE_DIR).join("pagerctl.py");
     if module.is_file() {
         return Some(repo);
     }
@@ -88,9 +89,42 @@ fn check_upstream_rev(repo: &Path) {
     );
 }
 
+const MODULE_DIR: &str = "payloads/user/utilities/pagerctl";
+
 struct Scene {
     name: String,
     ops: Vec<Op>,
+    /// Names of the scene's synthetic atlases, which render_py.py writes.
+    atlases: HashSet<String>,
+    /// Whether the built-in font (upstream's Arial.fatlas) is available.
+    builtin_font: bool,
+}
+
+/// Fonts by scene name: the scene's synthetic atlases, else upstream's fonts/, loaded once per
+/// scene as pagerctl.py caches atlases per Pager.
+struct Fonts<'a> {
+    scene: &'a Scene,
+    atlas_dir: PathBuf,
+    upstream_dir: PathBuf,
+    loaded: HashMap<String, Font>,
+}
+
+impl Fonts<'_> {
+    fn get(&mut self, name: &str) -> Font {
+        let dir = if self.scene.atlases.contains(name) {
+            &self.atlas_dir
+        } else {
+            &self.upstream_dir
+        };
+        let path = dir.join(format!("{name}.ttf"));
+        self.loaded
+            .entry(name.to_owned())
+            .or_insert_with(|| {
+                Font::load(&path)
+                    .unwrap_or_else(|e| panic!("{}: font {name}: {e}", self.scene.name))
+            })
+            .clone()
+    }
 }
 
 /// One scene op, parsed and range-checked when the scene loads.
@@ -111,6 +145,16 @@ enum Op {
     Line(i32, i32, i32, i32, Color),
     Circle(i32, i32, i32, Color),
     FillCircle(i32, i32, i32, Color),
+    DrawTtf(i32, i32, String, Color, String, f64),
+    TtfWidth(String, String, f64),
+    TtfHeight(String, f64),
+    DrawTtfCentered(i32, String, Color, String, f64),
+    DrawTtfRight(i32, String, Color, String, f64, i32),
+    DrawText(i32, i32, String, Color, i32),
+    DrawChar(i32, i32, char, Color, i32),
+    DrawTextCentered(i32, String, Color, i32),
+    TextWidth(String, i32),
+    DrawNumber(i32, i32, i64, Color, i32),
 }
 
 /// An op's arguments, read in order.
@@ -137,6 +181,48 @@ impl Args<'_> {
     /// pagerctl.py masks colors with `& 0xFFFF`; truncating to u16 is the same, for any i64.
     fn color(&mut self) -> Result<Color, String> {
         Ok(Color(self.int()? as u16))
+    }
+
+    fn str(&mut self) -> Result<String, String> {
+        let v = self.0.next().ok_or("too few arguments")?;
+        v.as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{v} is not a string"))
+    }
+
+    fn char(&mut self) -> Result<char, String> {
+        let s = self.str()?;
+        let mut chars = s.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => Ok(c),
+            _ => Err(format!("{s:?} is not one character")),
+        }
+    }
+
+    /// A font argument, `{"font": "<name>"}`.
+    fn font(&mut self) -> Result<String, String> {
+        let v = self.0.next().ok_or("too few arguments")?;
+        match v.as_object().map(|o| (o.len(), o.get("font"))) {
+            Some((1, Some(Value::String(name)))) => Ok(name.clone()),
+            _ => Err(format!(
+                "{v} is not a font argument {{\"font\": \"<name>\"}}"
+            )),
+        }
+    }
+
+    /// A font size: pagerctl.py takes ints or floats.
+    fn size(&mut self) -> Result<f64, String> {
+        let v = self.0.next().ok_or("too few arguments")?;
+        v.as_f64().ok_or_else(|| format!("{v} is not a number"))
+    }
+
+    /// An optional trailing i32 with pagerctl.py's default.
+    fn i32_or(&mut self, default: i32) -> Result<i32, String> {
+        if self.0.len() == 0 {
+            Ok(default)
+        } else {
+            self.i32()
+        }
     }
 
     fn done(mut self) -> Result<(), String> {
@@ -181,6 +267,36 @@ impl Op {
             "line" => Self::Line(a.i32()?, a.i32()?, a.i32()?, a.i32()?, a.color()?),
             "circle" => Self::Circle(a.i32()?, a.i32()?, a.i32()?, a.color()?),
             "fill_circle" => Self::FillCircle(a.i32()?, a.i32()?, a.i32()?, a.color()?),
+            "draw_ttf" => Self::DrawTtf(
+                a.i32()?,
+                a.i32()?,
+                a.str()?,
+                a.color()?,
+                a.font()?,
+                a.size()?,
+            ),
+            "ttf_width" => Self::TtfWidth(a.str()?, a.font()?, a.size()?),
+            "ttf_height" => Self::TtfHeight(a.font()?, a.size()?),
+            "draw_ttf_centered" => {
+                Self::DrawTtfCentered(a.i32()?, a.str()?, a.color()?, a.font()?, a.size()?)
+            }
+            "draw_ttf_right" => Self::DrawTtfRight(
+                a.i32()?,
+                a.str()?,
+                a.color()?,
+                a.font()?,
+                a.size()?,
+                a.i32_or(0)?,
+            ),
+            "draw_text" => Self::DrawText(a.i32()?, a.i32()?, a.str()?, a.color()?, a.i32_or(1)?),
+            "draw_char" => Self::DrawChar(a.i32()?, a.i32()?, a.char()?, a.color()?, a.i32_or(1)?),
+            "draw_text_centered" => {
+                Self::DrawTextCentered(a.i32()?, a.str()?, a.color()?, a.i32_or(1)?)
+            }
+            "text_width" => Self::TextWidth(a.str()?, a.i32_or(1)?),
+            "draw_number" => {
+                Self::DrawNumber(a.i32()?, a.i32()?, a.int()?, a.color()?, a.i32_or(1)?)
+            }
             other => return Err(format!("{other} has no Rust mapping in Op::parse yet")),
         };
         a.done()?;
@@ -188,8 +304,28 @@ impl Op {
     }
 
     /// Runs the op through the Rust API, returning what pagerctl.py's method would return.
-    fn apply(&self, p: &mut Pager<FakeBackend>) -> Value {
+    fn apply(&self, p: &mut Pager<FakeBackend>, fonts: &mut Fonts) -> Value {
         match *self {
+            Self::DrawTtf(x, y, ref text, c, ref font, size) => {
+                return p.draw_ttf(x, y, text, c, &fonts.get(font), size).into();
+            }
+            Self::TtfWidth(ref text, ref font, size) => {
+                return p.ttf_width(text, &fonts.get(font), size).into();
+            }
+            Self::TtfHeight(ref font, size) => return p.ttf_height(&fonts.get(font), size).into(),
+            Self::DrawTtfCentered(y, ref text, c, ref font, size) => {
+                p.draw_ttf_centered(y, text, c, &fonts.get(font), size)
+            }
+            Self::DrawTtfRight(y, ref text, c, ref font, size, pad) => {
+                p.draw_ttf_right(y, text, c, &fonts.get(font), size, pad)
+            }
+            Self::DrawText(x, y, ref text, c, size) => {
+                return p.draw_text(x, y, text, c, size).into();
+            }
+            Self::DrawChar(x, y, ch, c, size) => return p.draw_char(x, y, ch, c, size).into(),
+            Self::DrawTextCentered(y, ref text, c, size) => p.draw_text_centered(y, text, c, size),
+            Self::TextWidth(ref text, size) => return p.text_width(text, size).into(),
+            Self::DrawNumber(x, y, n, c, size) => return p.draw_number(x, y, n, c, size).into(),
             Self::Clear(c) => p.clear(c),
             Self::Flip => p.flip().unwrap(),
             Self::SetRotation(r) => p.set_rotation(r),
@@ -226,11 +362,25 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
             let obj = v.as_object().expect("scene is an object");
             for key in obj.keys() {
                 assert!(
-                    key == "description" || key == "ops",
+                    ["description", "ops", "atlases", "builtin_font"].contains(&key.as_str()),
                     "{}: unknown key {key}",
                     path.display()
                 );
             }
+            let atlases = obj
+                .get("atlases")
+                .map(|a| {
+                    a.as_object()
+                        .expect("atlases is an object")
+                        .keys()
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let builtin_font = obj
+                .get("builtin_font")
+                .map(|b| b.as_bool().expect("builtin_font is a bool"))
+                .unwrap_or(true);
             let ops = obj["ops"]
                 .as_array()
                 .unwrap()
@@ -250,7 +400,13 @@ fn load_scenes() -> Vec<(PathBuf, Scene)> {
                 })
                 .collect();
             let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
-            (path, Scene { name, ops })
+            let scene = Scene {
+                name,
+                ops,
+                atlases,
+                builtin_font,
+            };
+            (path, scene)
         })
         .collect()
 }
@@ -261,10 +417,27 @@ struct Rendered {
     commands: Vec<Vec<String>>,
 }
 
-fn render_rust(scene: &Scene) -> Rendered {
+fn render_rust(scene: &Scene, repo: &Path, py_out: &Path) -> Rendered {
+    let upstream_dir = repo.join(MODULE_DIR).join("fonts");
+    let mut fonts = Fonts {
+        scene,
+        atlas_dir: py_out.join("atlases").join(&scene.name),
+        upstream_dir,
+        loaded: HashMap::new(),
+    };
     let fake = FakeBackend::new();
     let mut p = Pager::with_backend(fake.clone(), Config::default());
-    let returns = scene.ops.iter().map(|op| op.apply(&mut p)).collect();
+    // pagerctl.py finds fonts/Arial.fatlas next to its module, whatever the scene's own atlases
+    // are called; the Rust side is told.
+    let builtin = scene.builtin_font.then(|| {
+        Font::load(fonts.upstream_dir.join("Arial.ttf")).expect("upstream fonts/Arial.fatlas")
+    });
+    p.set_default_font(builtin);
+    let returns = scene
+        .ops
+        .iter()
+        .map(|op| op.apply(&mut p, &mut fonts))
+        .collect();
     drop(p);
     Rendered {
         surface: fake.surface(),
@@ -364,17 +537,29 @@ fn scenes_match_pagerctl_py() {
     let expected = render_py(&repo, &scenes, &py_out);
 
     let mut failures = Vec::new();
+    let mut failed_scenes = 0;
     for ((_, scene), want) in scenes.iter().zip(&expected) {
-        let got = render_rust(scene);
+        let got = render_rust(scene, &repo, &py_out);
         let name = &scene.name;
+        let before = failures.len();
         if got.surface != want.surface {
             let why = surface_mismatch(name, &want.surface, &got.surface, &tmp);
             failures.push(format!("{name}: surface: {why}"));
         }
-        if got.returns != want.returns {
+        if got.returns.len() != want.returns.len() {
             failures.push(format!(
-                "{name}: returns: python {:?}, rust {:?}",
-                want.returns, got.returns
+                "{name}: {} return values from python, {} from rust",
+                want.returns.len(),
+                got.returns.len()
+            ));
+        } else if let Some(i) = (0..got.returns.len()).find(|&i| got.returns[i] != want.returns[i])
+        {
+            let differing = (0..got.returns.len())
+                .filter(|&i| got.returns[i] != want.returns[i])
+                .count();
+            failures.push(format!(
+                "{name}: returns: {differing} differ; first is op {i} ({:?}): python {}, rust {}",
+                scene.ops[i], want.returns[i], got.returns[i]
             ));
         }
         if got.commands != want.commands {
@@ -383,11 +568,11 @@ fn scenes_match_pagerctl_py() {
                 want.commands, got.commands
             ));
         }
+        failed_scenes += usize::from(failures.len() > before);
     }
     assert!(
         failures.is_empty(),
-        "{} of {} scenes differ from pagerctl.py:\n  {}",
-        failures.len(),
+        "{failed_scenes} of {} scenes differ from pagerctl.py:\n  {}",
         scenes.len(),
         failures.join("\n  ")
     );

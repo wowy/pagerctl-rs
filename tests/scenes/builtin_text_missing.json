@@ -1,0 +1,14 @@
+{
+  "description": "Built-in text calls with no built-in font: nothing drawn, 6 px per character widths.",
+  "builtin_font": false,
+  "ops": [
+    ["draw_text", [10, 10, "Hello", 65535, 2]],
+    ["text_width", ["Hello", 2]],
+    ["text_width", ["naïve €"]],
+    ["text_width", ["abc", -1]],
+    ["draw_text_centered", [50, "Centered", 65535]],
+    ["draw_char", [10, 90, "Q", 65535]],
+    ["draw_number", [10, 120, 7, 65535]],
+    ["flip", []]
+  ]
+}

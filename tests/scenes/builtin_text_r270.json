@@ -1,0 +1,21 @@
+{
+  "description": "Built-in text calls at 270°, through upstream's Arial.fatlas, at every size class.",
+  "ops": [
+    ["set_rotation", [270]],
+    ["clear", [16]],
+    ["draw_text", [10, 10, "Size one", 65535]],
+    ["draw_text", [10, 30, "Size two", 65504, 2]],
+    ["draw_text", [10, 60, "Size 3", 2016, 3]],
+    ["draw_text", [10, 100, "Size 4", 2047, 4]],
+    ["draw_text", [10, 150, "Size 0", 63519, 0]],
+    ["draw_text", [200, 150, "Size -2", 64800, -2]],
+    ["draw_char", [300, 10, "Q", 63488, 2]],
+    ["draw_char", [330, 10, "€", 63488, 2]],
+    ["draw_text_centered", [180, "Centered builtin", 65535]],
+    ["text_width", ["Hello"]],
+    ["text_width", ["Hello", 3]],
+    ["draw_number", [300, 60, -42, 65535, 2]],
+    ["draw_number", [300, 100, 1234567890123, 65504]],
+    ["flip", []]
+  ]
+}

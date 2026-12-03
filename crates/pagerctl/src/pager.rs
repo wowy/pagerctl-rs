@@ -5,6 +5,7 @@ use std::io;
 use crate::backend::Backend;
 use crate::color::Color;
 use crate::geom::Rotation;
+use crate::text::DefaultFont;
 use crate::{FRAME_SIZE, NATIVE_HEIGHT, NATIVE_WIDTH};
 
 /// Options read from the environment by pagerctl.py.
@@ -37,6 +38,7 @@ pub struct Pager<B: Backend> {
     frame: Vec<u8>,
     rotation: Rotation,
     own_takeover: bool,
+    pub(crate) default_font: DefaultFont,
 }
 
 impl<B: Backend> Pager<B> {
@@ -53,6 +55,7 @@ impl<B: Backend> Pager<B> {
             frame: Vec::with_capacity(FRAME_SIZE),
             rotation: Rotation::default(),
             own_takeover,
+            default_font: DefaultFont::default(),
         }
     }
 
@@ -108,6 +111,12 @@ impl<B: Backend> Drop for Pager<B> {
 mod tests {
     use super::*;
     use crate::FakeBackend;
+
+    #[test]
+    fn pager_can_be_shared_between_threads() {
+        fn assert_sync<T: Sync + Send>() {}
+        assert_sync::<Pager<FakeBackend>>();
+    }
 
     #[test]
     fn takeover_and_release() {
