@@ -1,0 +1,13 @@
+# 32-bit MIPS builds go through Zig (`cargo zigbuild`). Under Zig 0.16 its static-pie output is
+# broken there (found in wartui PR #402): a stripped static-pie link fails on undefined symbols in
+# Zig's own libc, and an unstripped one links but leaves a function pointer the startup code should
+# relocate pointing at the image base, so the first thread start dies with SIGILL. Linking a plain
+# static executable avoids both. Zig 0.17.1 is affected both ways too: on the Pager, its unstripped
+# static-pie build dies with SIGILL at thread start, and plain static builds run (README § "Zig
+# 0.17.1 and static-pie"). Rerun crates/mips-smoke on the device before dropping this after a Zig
+# bump.
+#
+# A RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS in the environment replaces this rather than adding to it:
+# never set either for a MIPS build unless it also carries `-C relocation-model=static`.
+[target.'cfg(target_arch = "mips")']
+rustflags = ["-C", "relocation-model=static"]

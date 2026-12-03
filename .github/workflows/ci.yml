@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# No job sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # Same sibling layout as a local checkout: pagerctl-rs/ next to pagerctl.py/.
+      - uses: actions/checkout@v7
+        with:
+          path: pagerctl-rs
+      - name: Read pinned upstream revision
+        id: upstream
+        run: echo "rev=$(cat pagerctl-rs/tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: pineapple-pager-projects/pagerctl.py
+          ref: ${{ steps.upstream.outputs.rev }}
+          path: pagerctl.py
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pagerctl-rs
+      - run: cargo test --workspace
+        working-directory: pagerctl-rs
+
+  device:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # GITHUB_ENV takes only KEY=VALUE lines, so leave out the file's comments.
+      - name: Read pinned toolchain
+        run: grep -E '^[A-Z][A-Z0-9_]*=' tools/toolchain.env >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.NIGHTLY }}
+          components: rust-src
+      # Zig comes from the Zig project's `ziglang` wheel on PyPI, hash-pinned in toolchain.env.
+      # cargo-zigbuild runs `python3 -m ziglang` before looking for a `zig` binary, so pointing it
+      # at the venv's Python is all it needs.
+      - name: Install Zig (PyPI ziglang wheel)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          echo "ziglang==$ZIG_VERSION --hash=sha256:$ZIG_WHEEL_SHA256" > "$RUNNER_TEMP/zig-requirements.txt"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet --only-binary=:all: --require-hashes \
+            -r "$RUNNER_TEMP/zig-requirements.txt"
+          version=$("$RUNNER_TEMP/zig/bin/python3" -m ziglang version)
+          echo "zig $version"
+          test "$version" = "$ZIG_VERSION"
+          echo "CARGO_ZIGBUILD_PYTHON_PATH=$RUNNER_TEMP/zig/bin/python3" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - name: Install qemu-user
+        run: sudo apt-get update && sudo apt-get install -y qemu-user
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.NIGHTLY }}-${{ env.ZIG_VERSION }}
+      - name: Tests and smoke binary under qemu-mipsel (24KEc)
+        run: tools/mips-test.sh
+      - name: Report smoke binary
+        run: |
+          bin="target/$MIPS_TARGET/release/mips-smoke"
+          file "$bin"
+          ls -l "$bin"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mips-smoke-${{ env.MIPS_TARGET }}
+          path: target/${{ env.MIPS_TARGET }}/release/mips-smoke
