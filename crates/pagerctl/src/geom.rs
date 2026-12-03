@@ -27,6 +27,43 @@ impl Rotation {
     pub fn is_landscape(self) -> bool {
         matches!(self, Self::R90 | Self::R270)
     }
+
+    /// Logical screen width in pixels.
+    pub fn width(self) -> i32 {
+        if self.is_landscape() { 480 } else { 222 }
+    }
+
+    /// Logical screen height in pixels.
+    pub fn height(self) -> i32 {
+        if self.is_landscape() { 222 } else { 480 }
+    }
+
+    /// Maps a logical box onto the native buffer (pagerctl.py's `_box_native`).
+    ///
+    /// The result can lie partly or wholly outside the buffer; callers decide what to drop.
+    pub(crate) fn box_native(self, x: i64, y: i64, w: i64, h: i64) -> NativeBox {
+        let (row, col, rows, cols) = match self {
+            Self::R270 => (480 - x - w, y, w, h),
+            Self::R90 => (x, 222 - y - h, w, h),
+            Self::R180 => (480 - y - h, 222 - x - w, h, w),
+            Self::R0 => (y, x, h, w),
+        };
+        NativeBox {
+            row,
+            col,
+            rows,
+            cols,
+        }
+    }
+}
+
+/// A box in native buffer coordinates: `rows` rows from `row`, `cols` columns from `col`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NativeBox {
+    pub row: i64,
+    pub col: i64,
+    pub rows: i64,
+    pub cols: i64,
 }
 
 /// The error for a rotation other than 0, 90, 180 or 270 degrees.
@@ -65,6 +102,35 @@ mod tests {
             assert_eq!(Rotation::try_from(i64::from(r.degrees())), Ok(r));
         }
         assert_eq!(Rotation::try_from(45), Err(InvalidRotation(45)));
+    }
+
+    #[test]
+    fn logical_origin_lands_in_the_right_native_corner() {
+        // Where logical (0, 0) goes, and the native span of a 3 wide, 2 high box there.
+        let cases = [
+            (Rotation::R0, (0, 0, 2, 3)),
+            (Rotation::R90, (0, 220, 3, 2)),
+            (Rotation::R180, (478, 219, 2, 3)),
+            (Rotation::R270, (477, 0, 3, 2)),
+        ];
+        for (rot, (row, col, rows, cols)) in cases {
+            let want = NativeBox {
+                row,
+                col,
+                rows,
+                cols,
+            };
+            assert_eq!(rot.box_native(0, 0, 3, 2), want, "{rot:?}");
+        }
+    }
+
+    #[test]
+    fn logical_size_follows_orientation() {
+        assert_eq!(
+            (Rotation::R270.width(), Rotation::R270.height()),
+            (480, 222)
+        );
+        assert_eq!((Rotation::R0.width(), Rotation::R0.height()), (222, 480));
     }
 
     #[test]
