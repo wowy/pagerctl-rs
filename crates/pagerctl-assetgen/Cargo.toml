@@ -1,6 +1,6 @@
 [package]
 name = "pagerctl-assetgen"
-version = "0.1.0"
+version = "0.1.1"
 description = "Host-side asset builder for pagerctl-rs: a port of pagerctl.py's tools/build_assets.py"
 edition.workspace = true
 rust-version.workspace = true

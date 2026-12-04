@@ -11,6 +11,17 @@ by hand.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-04
+
+The first release published by CI, from a tag, with crates.io trusted publishing. Nothing in the
+crates' code or API has changed since 0.1.0.
+
+### Changed
+
+- The demo payload is built, tested under qemu-mipsel and attached to the release by the release
+  workflow, with the same toolchain as before (`nightly-2026-12-01`, Zig 0.17.1). Zig now comes
+  from the Zig project's recommended installer, which checks its signature.
+
 ## [0.1.0] - 2026-12-04
 
 First release of pagerctl-rs: a Rust port of [pagerctl.py](https://github.com/pineapple-pager-projects/pagerctl.py),
@@ -28,5 +39,6 @@ and produces the same framebuffer bytes, return values, firmware commands and sy
   that writes the same files byte for byte. It needs FreeType 2.14 or newer.
 - The demo payload, which walks through every feature in eight sections.
 
-[Unreleased]: https://github.com/wowy/pagerctl-rs/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/wowy/pagerctl-rs/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/wowy/pagerctl-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/wowy/pagerctl-rs/releases/tag/v0.1.0
