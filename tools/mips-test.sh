@@ -22,17 +22,41 @@ for var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
 done
 
 # Check the Zig that cargo-zigbuild will use is the one CI pins, as CI's "Check Zig" step does.
-# cargo-zigbuild runs `python3 -m ziglang` when python3 has that module, and only otherwise the
-# `zig` on PATH, so check whichever of the two it will pick.
-if python3 -c 'import ziglang' 2>/dev/null; then
-    zig=(python3 -m ziglang)
-elif command -v zig >/dev/null; then
-    zig=(zig)
+# This follows cargo-zigbuild's own lookup (src/zig/locate.rs, 0.24): CARGO_ZIGBUILD_ZIG_COMMAND
+# (plus _ARGS) if it names a file that exists; otherwise `python -m ziglang`, with python from
+# CARGO_ZIGBUILD_PYTHON_PATH (default python3), if its `version` prints a version of at least
+# 0.9; otherwise `zig`, from CARGO_ZIGBUILD_ZIG_PATH (default zig), on the same terms.
+
+# Prints the version `<command> version` reports, if it is one cargo-zigbuild would accept.
+# Like cargo-zigbuild, this reads only stdout and ignores the exit status.
+zig_candidate_version() {
+    local out
+    out=$("$@" version 2>/dev/null) || true
+    out=${out//[[:space:]]/}
+    if [[ $out =~ ^([0-9]+)\.([0-9]+)\.[0-9]+([-+].*)?$ ]] &&
+        { [ "${BASH_REMATCH[1]}" -gt 0 ] || [ "${BASH_REMATCH[2]}" -ge 9 ]; }; then
+        echo "$out"
+    fi
+}
+
+zig=()
+zig_version=
+if [ -n "${CARGO_ZIGBUILD_ZIG_COMMAND:-}" ] && [ -e "$CARGO_ZIGBUILD_ZIG_COMMAND" ]; then
+    # Split on whitespace, as cargo-zigbuild does.
+    read -ra zig_args <<<"${CARGO_ZIGBUILD_ZIG_COMMAND_ARGS:-}"
+    zig=("$CARGO_ZIGBUILD_ZIG_COMMAND" "${zig_args[@]}")
+    zig_version=$(zig_candidate_version "${zig[@]}")
 else
-    echo "mips-test: no Zig found (neither python3's ziglang nor zig on PATH)" >&2
+    for candidate in "${CARGO_ZIGBUILD_PYTHON_PATH:-python3} -m ziglang" "${CARGO_ZIGBUILD_ZIG_PATH:-zig}"; do
+        read -ra zig <<<"$candidate"
+        zig_version=$(zig_candidate_version "${zig[@]}")
+        [ -n "$zig_version" ] && break
+    done
+fi
+if [ -z "$zig_version" ]; then
+    echo "mips-test: found no working Zig the way cargo-zigbuild looks (python3 -m ziglang, then zig on PATH)" >&2
     exit 2
 fi
-zig_version=$("${zig[@]}" version)
 if [ "$zig_version" != "$ZIG_VERSION" ]; then
     echo "mips-test: cargo-zigbuild would use Zig $zig_version (${zig[*]}); tools/toolchain.env pins $ZIG_VERSION" >&2
     exit 2
