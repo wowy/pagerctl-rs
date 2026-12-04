@@ -138,6 +138,33 @@ impl Font {
         Ok(Self(Arc::new(Atlas { data, rotations })))
     }
 
+    /// The width [`Pager::draw_ttf`](crate::Pager::draw_ttf) would advance for `text` at `size`,
+    /// in a `Pager` at `rotation`: the sum of the advances of the characters the atlas has glyphs
+    /// for. Characters without one, including anything above U+00FF, add nothing.
+    ///
+    /// [`Pager::ttf_width`](crate::Pager::ttf_width) is this at the pager's rotation. pagerctl.py
+    /// measures only through a Pager; this lets layout code measure without one.
+    ///
+    /// The size is `size` rounded half to even, or the atlas's nearest size, the first in file
+    /// order on a tie (a NaN size counts as 0). A rotation the atlas lacks uses its lowest one.
+    pub fn text_width(&self, text: &str, size: f64, rotation: Rotation) -> i32 {
+        let face = self.face(rotation, size);
+        saturate(
+            text.chars()
+                .filter_map(|ch| face.advance(ch))
+                .map(i64::from)
+                .sum(),
+        )
+    }
+
+    /// The line height of this font at `size`, from the atlas, in a `Pager` at `rotation`.
+    ///
+    /// [`Pager::ttf_height`](crate::Pager::ttf_height) is this at the pager's rotation. The size
+    /// and rotation resolve as in [`text_width`](Self::text_width).
+    pub fn line_height(&self, size: f64, rotation: Rotation) -> i32 {
+        self.face(rotation, size).line_height().into()
+    }
+
     /// Picks the glyphs for drawing at `rotation` and `size` (pagerctl.py's `_resolve`).
     ///
     /// The atlas's own rotation if it has one, else its lowest-numbered rotation. The size is
@@ -231,6 +258,11 @@ impl fmt::Debug for Font {
 /// `<stem>.fatlas` for a font path, as Python's `os.path.splitext(p)[0] + ".fatlas"`.
 pub(crate) fn atlas_path(font_path: &Path) -> PathBuf {
     font_path.with_extension("fatlas")
+}
+
+/// `v` clamped into `i32`, for pen advances and widths.
+pub(crate) fn saturate(v: i64) -> i32 {
+    v.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -390,6 +422,70 @@ pub(crate) mod tests {
         let f = Font::from_bytes(atlas(&[(180, &[(10, 1, &[])]), (90, &[(10, 2, &[])])])).unwrap();
         let face = f.face(Rotation::R270, 10.0);
         assert_eq!((face.rot, face.line_height()), (90, 2));
+    }
+
+    /// Rotations 0 and 270, sizes 10 and 14, with different advances and line heights in each, and
+    /// `é` only at 0°.
+    fn measured() -> Font {
+        Font::from_bytes(atlas(&[
+            (
+                0,
+                &[
+                    (10, 12, &[(b'A', 6, 1, &[]), (0xE9, 5, 1, &[])]),
+                    (14, 16, &[(b'A', 9, 1, &[])]),
+                ],
+            ),
+            (
+                270,
+                &[
+                    (10, 13, &[(b'A', 7, 1, &[])]),
+                    (14, 17, &[(b'A', 11, 1, &[])]),
+                ],
+            ),
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn text_width_sums_the_advances_of_glyphs_the_atlas_has() {
+        let f = measured();
+        assert_eq!(f.text_width("", 10.0, Rotation::R0), 0);
+        assert_eq!(f.text_width("AA", 10.0, Rotation::R0), 12);
+        assert_eq!(f.text_width("AA", 10.0, Rotation::R270), 14);
+        // No 90° or 180° glyphs: the lowest rotation, 0°, stands in.
+        assert_eq!(f.text_width("AA", 10.0, Rotation::R90), 12);
+        assert_eq!(f.text_width("AA", 10.0, Rotation::R180), 12);
+        // Characters without a glyph add nothing: B, and anything above U+00FF.
+        assert_eq!(f.text_width("AéB€😀\t", 10.0, Rotation::R0), 11);
+        assert_eq!(f.text_width("AéB€😀\t", 10.0, Rotation::R270), 7);
+        // 12 is a tie between 10 and 14 (the first in file order wins), 12.6 rounds to 13.
+        assert_eq!(f.text_width("A", 12.0, Rotation::R270), 7);
+        assert_eq!(f.text_width("A", 12.6, Rotation::R270), 11);
+        assert_eq!(f.text_width("A", 14.0, Rotation::R0), 9);
+        assert_eq!(f.text_width("A", f64::NAN, Rotation::R0), 6);
+        assert_eq!(f.text_width("A", f64::INFINITY, Rotation::R0), 9);
+    }
+
+    #[test]
+    fn text_width_saturates() {
+        let f = Font::from_bytes(atlas(&[(0, &[(10, 1, &[(b'A', 255, 1, &[])])])])).unwrap();
+        let n = i32::MAX as usize / 255 + 1;
+        assert_eq!(f.text_width(&"A".repeat(n), 10.0, Rotation::R0), i32::MAX);
+    }
+
+    #[test]
+    fn line_height_follows_rotation_and_size() {
+        let f = measured();
+        assert_eq!(f.line_height(10.0, Rotation::R0), 12);
+        assert_eq!(f.line_height(10.0, Rotation::R270), 13);
+        assert_eq!(f.line_height(10.0, Rotation::R90), 12);
+        assert_eq!(f.line_height(10.0, Rotation::R180), 12);
+        assert_eq!(f.line_height(14.0, Rotation::R0), 16);
+        assert_eq!(f.line_height(14.0, Rotation::R270), 17);
+        assert_eq!(f.line_height(12.0, Rotation::R0), 12);
+        assert_eq!(f.line_height(12.6, Rotation::R0), 16);
+        assert_eq!(f.line_height(f64::NAN, Rotation::R270), 13);
+        assert_eq!(f.line_height(f64::INFINITY, Rotation::R270), 17);
     }
 
     #[test]

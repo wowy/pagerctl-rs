@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use crate::backend::Backend;
 use crate::color::Color;
-use crate::font::{Font, atlas_path};
+use crate::font::{Font, atlas_path, saturate};
 use crate::pager::Pager;
 
 /// The built-in font's file name; its atlas is `Arial.fatlas` next to it.
@@ -67,20 +67,16 @@ impl<B: Backend> Pager<B> {
         saturate(pen)
     }
 
-    /// The width [`draw_ttf`](Self::draw_ttf) would advance for `text`.
+    /// The width [`draw_ttf`](Self::draw_ttf) would advance for `text`:
+    /// [`Font::text_width`] at this pager's rotation.
     pub fn ttf_width(&self, text: &str, font: &Font, size: f64) -> i32 {
-        let face = font.face(self.rotation(), size);
-        saturate(
-            text.chars()
-                .filter_map(|ch| face.advance(ch))
-                .map(i64::from)
-                .sum(),
-        )
+        font.text_width(text, size, self.rotation())
     }
 
-    /// The line height of `font` at `size`, from the atlas.
+    /// The line height of `font` at `size`, from the atlas: [`Font::line_height`] at this
+    /// pager's rotation.
     pub fn ttf_height(&self, font: &Font, size: f64) -> i32 {
-        font.face(self.rotation(), size).line_height().into()
+        font.line_height(size, self.rotation())
     }
 
     /// Draws `text` centered across the screen, at `y`.
@@ -210,10 +206,6 @@ fn find_builtin_font(candidates: &[PathBuf]) -> Option<Font> {
         .iter()
         .filter(|c| atlas_path(c).exists())
         .find_map(|c| Font::load(c).ok())
-}
-
-fn saturate(v: i64) -> i32 {
-    v.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
 #[cfg(test)]
