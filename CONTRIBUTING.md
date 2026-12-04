@@ -1,10 +1,31 @@
 # Contributing
 
 pagerctl-rs ports [pagerctl.py](https://github.com/pineapple-pager-projects/pagerctl.py), and
-pagerctl.py is the reference implementation: a change must keep the port producing the same
-framebuffer bytes, return values, firmware commands and sysfs writes, and `pagerctl-assetgen` the
-same asset files as upstream's `tools/build_assets.py`, byte for byte. Python quirks are
-preserved on purpose; don't "fix" one without a parity scene showing upstream agrees.
+pagerctl.py is the reference implementation.
+
+## Parity with upstream
+
+The rule is to aim for parity with pagerctl.py. By default, a change keeps the port producing the
+same framebuffer bytes, return values, firmware commands and sysfs writes, and keeps
+`pagerctl-assetgen` writing the same asset files as upstream's `tools/build_assets.py`, byte for
+byte. That includes Python quirks: a no-clip `fill_rect` that drops whole rows,
+round-half-to-even, nearest-font-size ties keeping the first in file order, and so on.
+
+Diverging is fine when there's a good reason and it's agreed on first, in an issue or in the PR's
+review. Good reasons include:
+
+- **A bug fix.** Upstream does something plainly wrong, such as a crash or corrupted output.
+  Consider reporting it upstream too.
+- **Not idiomatic Rust.** Ownership, error types, `Drop` in place of `cleanup()`, typed enums in
+  place of magic numbers. The API can be Rust-shaped as long as what reaches the screen and the
+  hardware stays the same.
+- **A missing feature** that upstream doesn't have.
+- **A platform limit**, such as a decoder with no pure-Rust equivalent.
+
+A divergence is documented: in the doc comment of the item that differs (and the README if users
+will notice it), and in the PR description. Keep the parity tests honest: don't change a scene so
+it passes. Leave the divergent case out of the shared scene, or cover the Rust behavior with its
+own test, and say why next to it. A quirk that only *looks* wrong isn't a reason to diverge.
 
 ## Layout
 
