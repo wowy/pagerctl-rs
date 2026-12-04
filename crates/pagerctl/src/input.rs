@@ -158,7 +158,7 @@ impl State {
 struct Shared {
     start: Instant,
     state: Mutex<State>,
-    /// Signalled when an event is queued or the reader stops.
+    /// Signaled when an event is queued or the reader stops.
     changed: Condvar,
 }
 

@@ -79,7 +79,7 @@ Workspace crates:
   `build_assets.py`. `atlas.rs` drives FreeType exactly as Pillow does (hinted render; advances
   from Pillow's *basic* layout, i.e. hinted, which is how upstream's committed atlases were made).
   `resample.rs` is an exact port of Pillow's bilinear resize (fixed-point taps, pass order,
-  premultiplied alpha). `images.rs` reproduces Pillow's mode conversions (16-bit grey clipped,
+  premultiplied alpha). `images.rs` reproduces Pillow's mode conversions (16-bit gray clipped,
   16-bit `tRNS` compared by low byte).
 - `crates/pagerctl-demo`: port of upstream `demo.py`; packaged with `payload/payload.sh`.
 - `crates/mips-smoke`: toolchain smoke test; run it after any nightly, Zig or relocation-model change.
@@ -101,3 +101,6 @@ docstring for the format.
 - CI is Ubuntu only (`ubuntu-latest`, i.e. 26.04, for FreeType 2.14.2). The `device` job packages
   the payload under `$RUNNER_TEMP`, not `target/`, because rust-cache saves a pruned `target/`.
 - Nightly and Zig versions are pinned in `tools/toolchain.env`; bump them deliberately in a PR.
+- Use American spelling everywhere in the repo: code, identifiers, comments, docs and test data
+  names (color, gray, optimize, behavior, signaled, center, license). Names that come from
+  outside (upstream pagerctl.py, Pillow, crate APIs) keep their own spelling.

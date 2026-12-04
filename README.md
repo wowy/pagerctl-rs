@@ -147,7 +147,7 @@ commits. It needs no Python.
 
 `tools/parity/assets_parity.py` covers images. It generates:
 
-- PNGs and BMPs in the modes Pillow reads: palette, grey, 16-bit, alpha and `tRNS`;
+- PNGs and BMPs in the modes Pillow reads: palette, gray, 16-bit, alpha and `tRNS`;
 - other formats saved under a `.png` name;
 - a directory that can't be read;
 - three themes with backgrounds and sprites that are scaled up, down and not at all.

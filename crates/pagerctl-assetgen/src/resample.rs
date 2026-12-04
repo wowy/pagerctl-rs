@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn halving_weighs_three_inputs_at_the_edges() {
         // Scale 2: the filter spans four inputs at 1:3:3:1, but at either edge one falls off
-        // and the other three are renormalised to 3:3:1 (or 1:3:3).
+        // and the other three are renormalized to 3:3:1 (or 1:3:3).
         let img = gray(4, 1, |_, c| [0, 100, 200, 40][c]);
         // (0*3 + 100*3 + 200) / 7 = 71.4; (100 + 200*3 + 40*3) / 7 = 117.1
         assert_eq!(resize(&img, 2, 1).data(), [[71], [117]]);
