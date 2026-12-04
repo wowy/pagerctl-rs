@@ -24,6 +24,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # docs.rs builds with every feature; broken intra-doc links fail here first.
+      - run: cargo doc -p pagerctl --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # Packages and verify-builds both published crates as crates.io would see them. Publishing
+      # them together lets pagerctl-assetgen resolve pagerctl from the local package, not the
+      # registry.
+      - run: cargo publish --dry-run -p pagerctl -p pagerctl-assetgen
 
   test:
     runs-on: ubuntu-latest
