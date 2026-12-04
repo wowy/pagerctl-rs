@@ -102,10 +102,16 @@ docstring for the format.
 ## Repo rules
 
 - Fonts and images for tests come from the upstream checkout. **Never commit Arial** (proprietary);
-  it may ship in the CI payload artifact only.
+  it may ship only in the packaged demo payload (the CI artifact and the GitHub release assets).
 - CI is Ubuntu only (`ubuntu-latest`, i.e. 26.04, for FreeType 2.14.2). The `device` job packages
   the payload under `$RUNNER_TEMP`, not `target/`, because rust-cache saves a pruned `target/`.
 - Nightly and Zig versions are pinned in `tools/toolchain.env`; bump them deliberately in a PR.
+- Every action is pinned to a full commit SHA with a version comment (the repo requires it). The
+  device build steps live in the composite action `.github/actions/device-build`, shared by
+  `ci.yml`'s `device` job (a required check by that name) and `release.yml`.
+- Releases come only from `release.yml` on a pushed `vX.Y.Z` tag (crates.io trusted publishing,
+  approval in the `release` environment). `tools/release-check.sh` and `tools/release-notes.sh`
+  are its checks and its notes. Record changes in `CHANGELOG.md` under `[Unreleased]`.
 - Use American spelling everywhere in the repo: code, identifiers, comments, docs and test data
   names (color, gray, optimize, behavior, signaled, center, license). Names that come from
   outside (upstream pagerctl.py, Pillow, crate APIs) keep their own spelling.

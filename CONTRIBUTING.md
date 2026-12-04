@@ -133,3 +133,42 @@ either would replace the `relocation-model=static` flag. On macOS, rely on CI's 
   afterwards.
 - The pagerctl.py revision the port is checked against lives in `tools/parity/UPSTREAM_REV`.
   Bumping it is a one-line change; the parity and atlas tests then show what changed upstream.
+
+## CI workflows
+
+- Every action in `.github/` is pinned to a full commit SHA with its version in a comment, and the
+  repository requires this. To bump an action, take the SHA from
+  `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`. `dtolnay/rust-toolchain` has no tags:
+  pin a `master` commit and always pass `toolchain:`.
+- The device build (toolchain, qemu tests, packaging and the fake-mode demo run) lives in the
+  composite action `.github/actions/device-build`, shared by `ci.yml`'s `device` job and
+  `release.yml`. Change it there, so the two can't drift. It stays a composite action, not a
+  reusable workflow, because branch protection requires the check by the name `device`.
+
+## Releasing
+
+Releases come from CI. A `vX.Y.Z` tag runs `.github/workflows/release.yml`, which checks the
+release, builds and tests the demo payload, then, once approved in the `release` environment,
+publishes `pagerctl` and `pagerctl-assetgen` to crates.io (trusted publishing, no stored token)
+and creates the GitHub release with the payload.
+
+1. In a PR, bump `version` in `crates/pagerctl/Cargo.toml` and `crates/pagerctl-assetgen/Cargo.toml`
+   and the `pagerctl` entry in the root `Cargo.toml`'s `workspace.dependencies`. In
+   `CHANGELOG.md`, turn `[Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`, add an empty
+   `[Unreleased]` above it, and update the link references at the bottom. Commit the updated
+   `Cargo.lock` too (`cargo update --workspace`): the release publishes with `--locked`.
+   `tools/release-check.sh vX.Y.Z` checks all of this locally, and
+   `tools/release-notes.sh X.Y.Z` prints the release notes it will produce.
+2. Merge the PR, then tag its merge commit, not whatever is at the tip of main by then, and push
+   the tag (only admins can push `v*` tags):
+   ```sh
+   git fetch origin
+   sha=$(gh pr view <release PR> --json mergeCommit --jq .mergeCommit.oid)
+   git tag -a vX.Y.Z -m vX.Y.Z "$sha" && git push origin vX.Y.Z
+   ```
+3. Approve the `release` deployment when the build has passed.
+
+If a run fails part way, fix the cause and rerun the failed jobs. Publishing skips a crate whose
+version is already on crates.io, and the release step uploads the assets again if the release
+already exists, so a rerun picks up where the last one stopped. Never move or reuse a tag (crates.io versions are permanent): if the tagged commit
+itself is wrong, release the next patch version instead.

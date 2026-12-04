@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to the published crates (`pagerctl`, `pagerctl-assetgen`) and the demo
+payload are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the crates follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as Cargo applies
+it to 0.x versions: a minor bump (0.1 → 0.2) may break the API, a patch release won't.
+
+From 0.1.1 on, each GitHub release's notes are its section here, followed by links to the crates
+and the demo payload's details (`tools/release-notes.sh`). The 0.1.0 release notes were written
+by hand.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-04
+
+First release of pagerctl-rs: a Rust port of [pagerctl.py](https://github.com/pineapple-pager-projects/pagerctl.py),
+the graphics, input and hardware library for the Hak5 WiFi Pineapple Pager. Thanks to
+pagerctl.py's authors, whose work this ports. It is checked against upstream at
+[`af96bd4`](https://github.com/pineapple-pager-projects/pagerctl.py/commit/af96bd4cf1aafe59ecfc948b4ecb2bd200535903)
+and produces the same framebuffer bytes, return values, firmware commands and sysfs writes.
+
+### Added
+
+- `pagerctl`, the library: rectangles, lines and circles at any rotation, text from `.fatlas`
+  atlases, prewarmed images, buttons on a background thread, LEDs, buzzer and RTTTL, vibration,
+  backlight and the status LED.
+- `pagerctl-assetgen`, the host-side asset builder, a port of upstream's `tools/build_assets.py`
+  that writes the same files byte for byte. It needs FreeType 2.14 or newer.
+- The demo payload, which walks through every feature in eight sections.
+
+[Unreleased]: https://github.com/wowy/pagerctl-rs/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/wowy/pagerctl-rs/releases/tag/v0.1.0

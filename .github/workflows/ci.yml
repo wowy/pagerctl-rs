@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 # No job sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
 #
 # The asset builder links the system FreeType, and atlases need 2.14 or newer to match
@@ -15,13 +18,16 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install FreeType
         run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # docs.rs builds with every feature; broken intra-doc links fail here first.
@@ -37,21 +43,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Same sibling layout as a local checkout: pagerctl-rs/ next to pagerctl.py/.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: pagerctl-rs
+          persist-credentials: false
       - name: Read pinned upstream revision
         id: upstream
         run: echo "rev=$(cat pagerctl-rs/tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: pineapple-pager-projects/pagerctl.py
           ref: ${{ steps.upstream.outputs.rev }}
           path: pagerctl.py
+          persist-credentials: false
       - name: Install FreeType
         run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: pagerctl-rs
       - run: cargo test --workspace
@@ -63,25 +73,29 @@ jobs:
   assets-parity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: pagerctl-rs
+          persist-credentials: false
       - name: Read pinned upstream revision
         id: upstream
         run: echo "rev=$(cat pagerctl-rs/tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: pineapple-pager-projects/pagerctl.py
           ref: ${{ steps.upstream.outputs.rev }}
           path: pagerctl.py
+          persist-credentials: false
       - name: Install FreeType
         run: sudo apt-get update && sudo apt-get install -y libfreetype-dev pkg-config
       - name: Install Pillow and numpy
         run: |
           python3 -m venv "$RUNNER_TEMP/py"
           "$RUNNER_TEMP/py/bin/pip" install --quiet --only-binary=:all: pillow==13.0.0 numpy==2.5.5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: pagerctl-rs
       - run: cargo build --release -p pagerctl-assetgen
@@ -92,76 +106,22 @@ jobs:
   device:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      # GITHUB_ENV takes only KEY=VALUE lines, so leave out the file's comments.
-      - name: Read pinned toolchain
-        run: grep -E '^[A-Z][A-Z0-9_]*=' tools/toolchain.env >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: ${{ env.NIGHTLY }}
-          components: rust-src
-      # Zig comes from the Zig project's `ziglang` wheel on PyPI, hash-pinned in toolchain.env.
-      # cargo-zigbuild runs `python3 -m ziglang` before looking for a `zig` binary, so pointing it
-      # at the venv's Python is all it needs.
-      - name: Install Zig (PyPI ziglang wheel)
-        run: |
-          python3 -m venv "$RUNNER_TEMP/zig"
-          echo "ziglang==$ZIG_VERSION --hash=sha256:$ZIG_WHEEL_SHA256" > "$RUNNER_TEMP/zig-requirements.txt"
-          "$RUNNER_TEMP/zig/bin/pip" install --quiet --only-binary=:all: --require-hashes \
-            -r "$RUNNER_TEMP/zig-requirements.txt"
-          version=$("$RUNNER_TEMP/zig/bin/python3" -m ziglang version)
-          echo "zig $version"
-          test "$version" = "$ZIG_VERSION"
-          echo "CARGO_ZIGBUILD_PYTHON_PATH=$RUNNER_TEMP/zig/bin/python3" >> "$GITHUB_ENV"
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-zigbuild
-      - name: Install qemu-user
-        run: sudo apt-get update && sudo apt-get install -y qemu-user
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ env.NIGHTLY }}-${{ env.ZIG_VERSION }}
-      - name: Tests, smoke binary and demo build under qemu-mipsel (24KEc)
-        run: tools/mips-test.sh
+          persist-credentials: false
+      # The build, qemu tests, packaging and fake-mode demo run are shared with release.yml.
+      - id: build
+        uses: ./.github/actions/device-build
       - name: Report smoke binary
         run: |
           bin="target/$MIPS_TARGET/release/mips-smoke"
           file "$bin"
           ls -l "$bin"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mips-smoke-${{ env.MIPS_TARGET }}
           path: target/${{ env.MIPS_TARGET }}/release/mips-smoke
-      # The payload takes its fonts and test image from pagerctl.py at the pinned revision.
-      - name: Read pinned upstream revision
-        id: upstream
-        run: echo "rev=$(cat tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          repository: pineapple-pager-projects/pagerctl.py
-          ref: ${{ steps.upstream.outputs.rev }}
-          path: upstream-pagerctl.py
-      # Packaged outside target/: rust-cache saves target/, pruned, and a partial payload restored
-      # by a later run would make package-payload.sh refuse to replace it.
-      - name: Package the demo payload
-        env:
-          PAGERCTL_PY_REPO: ${{ github.workspace }}/upstream-pagerctl.py
-        run: tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" "$RUNNER_TEMP/payload/pagerctl-rs"
-      # Every wait for a button returns at once when input has ended, so in fake mode the demo
-      # runs all eight sections unattended, with the payload's fonts and image.
-      - name: Run the packaged demo in fake mode under qemu-mipsel (24KEc)
-        shell: bash
-        working-directory: ${{ runner.temp }}/payload/pagerctl-rs
-        env:
-          PAGERCTL_FAKE: "1"
-          QEMU_CPU: 24KEc
-        run: |
-          timeout 300 qemu-mipsel ./pagerctl-demo | tee "$RUNNER_TEMP/demo.log"
-          grep -qx 'Done!' "$RUNNER_TEMP/demo.log"
-      # A tarball, because artifact zips drop the executable bit.
-      - name: Archive the payload
-        run: tar -C "$RUNNER_TEMP/payload" -czf "$RUNNER_TEMP/pagerctl-rs-payload.tar.gz" pagerctl-rs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pagerctl-rs-payload-${{ env.MIPS_TARGET }}
-          path: ${{ runner.temp }}/pagerctl-rs-payload.tar.gz
+          path: ${{ steps.build.outputs.payload }}

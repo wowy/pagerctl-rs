@@ -1,0 +1,101 @@
+name: Device build
+description: >-
+  Builds and tests the mipsel device crates under qemu-mipsel with the toolchain pinned in
+  tools/toolchain.env, packages the demo payload, runs it in fake mode, and archives it. Shared by
+  ci.yml's device job and release.yml's build job, so the two can't drift. The caller checks out
+  the repository first. The pins in tools/toolchain.env (NIGHTLY, ZIG_VERSION, MIPS_TARGET, ...)
+  stay in the job's environment for the steps after this one.
+
+# Never sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
+
+inputs:
+  cache:
+    description: >-
+      'true' to restore and save the Rust and Zig caches. A release passes 'false', so a tag build
+      never restores a cache that another run wrote.
+    default: 'true'
+
+outputs:
+  payload:
+    description: Path of the payload tarball (pagerctl-rs/ at its top level).
+    value: ${{ runner.temp }}/pagerctl-rs-payload.tar.gz
+
+runs:
+  using: composite
+  steps:
+    # GITHUB_ENV takes only KEY=VALUE lines, so leave out the file's comments. The GITHUB_ENV
+    # write comes from a committed file, and the callers run on push and pull_request only, never
+    # pull_request_target.
+    - name: Read pinned toolchain
+      shell: bash
+      run: grep -E '^[A-Z][A-Z0-9_]*=' tools/toolchain.env >> "$GITHUB_ENV" # zizmor: ignore[github-env]
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+      with:
+        toolchain: ${{ env.NIGHTLY }}
+        components: rust-src
+    # The Zig project recommends mlugg/setup-zig. It downloads ZIG_VERSION from the community
+    # mirrors (ziglang.org as a last resort), checks the tarball's minisign signature, and puts
+    # `zig` on PATH. It still declares Node 20, so the runner prints a deprecation warning; it
+    # works on Node 24.
+    - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      with:
+        version: ${{ env.ZIG_VERSION }}
+        use-cache: ${{ inputs.cache }}
+    # cargo-zigbuild runs `python3 -m ziglang` before looking for `zig` on PATH, so a `ziglang`
+    # module in the runner's Python would quietly win over the pinned Zig.
+    - name: Check Zig
+      shell: bash
+      run: |
+        version=$(zig version)
+        echo "zig $version"
+        test "$version" = "$ZIG_VERSION"
+        if python3 -c 'import ziglang' 2>/dev/null; then
+            echo "python3 has a ziglang module, which cargo-zigbuild would use instead of zig" >&2
+            exit 1
+        fi
+    - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      with:
+        tool: cargo-zigbuild
+    - name: Install qemu-user
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y qemu-user
+    - if: inputs.cache == 'true'
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: ${{ env.NIGHTLY }}-${{ env.ZIG_VERSION }}
+    - name: Tests, smoke binary and demo build under qemu-mipsel (24KEc)
+      shell: bash
+      run: tools/mips-test.sh
+    # The payload takes its fonts and test image from pagerctl.py at the pinned revision.
+    - name: Read pinned upstream revision
+      id: upstream
+      shell: bash
+      run: echo "rev=$(cat tools/parity/UPSTREAM_REV)" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: pineapple-pager-projects/pagerctl.py
+        ref: ${{ steps.upstream.outputs.rev }}
+        path: upstream-pagerctl.py
+        persist-credentials: false
+    # Packaged outside target/: rust-cache saves target/, pruned, and a partial payload restored
+    # by a later run would make package-payload.sh refuse to replace it.
+    - name: Package the demo payload
+      shell: bash
+      env:
+        PAGERCTL_PY_REPO: ${{ github.workspace }}/upstream-pagerctl.py
+      run: tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" "$RUNNER_TEMP/payload/pagerctl-rs"
+    # Every wait for a button returns at once when input has ended, so in fake mode the demo
+    # runs all eight sections unattended, with the payload's fonts and image.
+    - name: Run the packaged demo in fake mode under qemu-mipsel (24KEc)
+      shell: bash
+      working-directory: ${{ runner.temp }}/payload/pagerctl-rs
+      env:
+        PAGERCTL_FAKE: "1"
+        QEMU_CPU: 24KEc
+      run: |
+        timeout 300 qemu-mipsel ./pagerctl-demo | tee "$RUNNER_TEMP/demo.log"
+        grep -qx 'Done!' "$RUNNER_TEMP/demo.log"
+    # A tarball, because artifact zips drop the executable bit.
+    - name: Archive the payload
+      shell: bash
+      run: tar -C "$RUNNER_TEMP/payload" -czf "$RUNNER_TEMP/pagerctl-rs-payload.tar.gz" pagerctl-rs
