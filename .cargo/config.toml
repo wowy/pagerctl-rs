@@ -3,9 +3,9 @@
 # Zig's own libc, and an unstripped one links but leaves a function pointer the startup code should
 # relocate pointing at the image base, so the first thread start dies with SIGILL. Linking a plain
 # static executable avoids both. Zig 0.17.1 is affected both ways too: on the Pager, its unstripped
-# static-pie build dies with SIGILL at thread start, and plain static builds run (README § "Zig
-# 0.17.1 and static-pie"). Rerun crates/mips-smoke on the device before dropping this after a Zig
-# bump.
+# static-pie build dies with SIGILL at thread start, and plain static builds run (section
+# "Zig 0.17.1" in crates/mips-smoke/README.md). Rerun crates/mips-smoke on the device before
+# dropping this after a Zig bump.
 #
 # A RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS in the environment replaces this rather than adding to it:
 # never set either for a MIPS build unless it also carries `-C relocation-model=static`.

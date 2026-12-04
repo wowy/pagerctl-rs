@@ -23,7 +23,7 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Python venv for tools/parity/assets_parity.py (see README)
+# Python venv for tools/parity/assets_parity.py (see CONTRIBUTING.md)
 .venv/
 
 # Python bytecode from running the tools/parity scripts

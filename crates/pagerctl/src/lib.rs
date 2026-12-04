@@ -1,8 +1,6 @@
-//! Graphics, input and hardware library for the WiFi Pineapple Pager.
-//!
-//! A Rust port of [pagerctl.py](https://github.com/pineapple-pager-projects/pagerctl.py). The
-//! Python library is the reference implementation: this crate aims for the same pixels and the
-//! same side effects, behind an idiomatic Rust API.
+// The crate README is the crate documentation, so crates.io and docs.rs show the same text, and
+// its example is compiled as a doctest.
+#![doc = include_str!("../README.md")]
 
 pub mod backend;
 pub mod color;
