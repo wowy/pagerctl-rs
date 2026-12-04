@@ -1,5 +1,5 @@
 //! Writers for the asset formats the library reads, for host-side builders such as
-//! `pagerctl-assets`. Behind the `encode` feature, so the device binary leaves them out.
+//! `pagerctl-assetgen`. Behind the `encode` feature, so the device binary leaves them out.
 //!
 //! The formats, all little-endian, as pagerctl.py's `tools/build_assets.py` writes them:
 //!

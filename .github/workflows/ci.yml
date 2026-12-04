@@ -8,7 +8,7 @@ on:
 # No job sets RUSTFLAGS: it would replace the MIPS relocation-model=static in .cargo/config.toml.
 #
 # The asset builder links the system FreeType, and atlases need 2.14 or newer to match
-# upstream's. ubuntu-latest is Ubuntu 26.04, with 2.14.2; pagerctl-assets refuses an older one,
+# upstream's. ubuntu-latest is Ubuntu 26.04, with 2.14.2; pagerctl-assetgen refuses an older one,
 # and the test job's atlas comparison catches a newer one that renders differently.
 
 jobs:
@@ -49,7 +49,7 @@ jobs:
       - run: cargo test --workspace
         working-directory: pagerctl-rs
 
-  # pagerctl-assets against upstream's tools/build_assets.py on synthetic images and themes:
+  # pagerctl-assetgen against upstream's tools/build_assets.py on synthetic images and themes:
   # every .r565, .nbg and .nspr must be byte-identical. (Atlases are compared with upstream's
   # committed ones by the test job.)
   assets-parity:
@@ -76,9 +76,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: pagerctl-rs
-      - run: cargo build --release -p pagerctl-assets
+      - run: cargo build --release -p pagerctl-assetgen
         working-directory: pagerctl-rs
-      - run: '"$RUNNER_TEMP/py/bin/python" -I tools/parity/assets_parity.py target/release/pagerctl-assets'
+      - run: '"$RUNNER_TEMP/py/bin/python" -I tools/parity/assets_parity.py target/release/pagerctl-assetgen'
         working-directory: pagerctl-rs
 
   device:

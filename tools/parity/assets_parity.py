@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Compare pagerctl-assets with upstream's tools/build_assets.py on synthetic images.
+"""Compare pagerctl-assetgen with upstream's tools/build_assets.py on synthetic images.
 
 Generates a tree of PNG and BMP images in the modes Pillow reads (palette, grey, 16-bit,
 with and without alpha or tRNS) and two themes, copies it twice, runs build_assets.py on one
-copy (images, then prewarm) and pagerctl-assets on the other, then requires every file in the
+copy (images, then prewarm) and pagerctl-assetgen on the other, then requires every file in the
 two trees to be byte-identical.
 
-Font atlases are not built here: crates/pagerctl-assets/tests/atlas.rs compares them with the
+Font atlases are not built here: crates/pagerctl-assetgen/tests/atlas.rs compares them with the
 atlases upstream commits, which needs no Pillow.
 
 Needs Pillow and numpy. Usage:
-    assets_parity.py <path to pagerctl-assets> [<pagerctl.py payload dir>]
+    assets_parity.py <path to pagerctl-assetgen> [<pagerctl.py payload dir>]
 The payload dir defaults to $PAGERCTL_PY_DIR, then ../pagerctl.py/payloads/user/utilities/pagerctl.
 """
 
@@ -242,7 +242,7 @@ def main():
         print(f"{len(made)} files built by build_assets.py; {len(bad)} differ")
         for rel in bad:
             where = "only in build_assets.py" if rel not in files(rs) else (
-                "only in pagerctl-assets" if rel not in files(py) else "differs")
+                "only in pagerctl-assetgen" if rel not in files(py) else "differs")
             print(f"  {rel}: {where}")
         if not made or bad:
             sys.exit(1)
