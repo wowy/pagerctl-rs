@@ -155,17 +155,20 @@ and creates the GitHub release with the payload.
 1. In a PR, bump `version` in `crates/pagerctl/Cargo.toml` and `crates/pagerctl-assetgen/Cargo.toml`
    and the `pagerctl` entry in the root `Cargo.toml`'s `workspace.dependencies`. In
    `CHANGELOG.md`, turn `[Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`, add an empty
-   `[Unreleased]` above it, and update the link references at the bottom.
+   `[Unreleased]` above it, and update the link references at the bottom. Commit the updated
+   `Cargo.lock` too (`cargo update --workspace`): the release publishes with `--locked`.
    `tools/release-check.sh vX.Y.Z` checks all of this locally, and
    `tools/release-notes.sh X.Y.Z` prints the release notes it will produce.
-2. Merge the PR, then tag the merge commit on main and push the tag (only admins can push `v*`
-   tags):
+2. Merge the PR, then tag its merge commit, not whatever is at the tip of main by then, and push
+   the tag (only admins can push `v*` tags):
    ```sh
-   git fetch origin && git tag -a vX.Y.Z -m vX.Y.Z origin/main && git push origin vX.Y.Z
+   git fetch origin
+   sha=$(gh pr view <release PR> --json mergeCommit --jq .mergeCommit.oid)
+   git tag -a vX.Y.Z -m vX.Y.Z "$sha" && git push origin vX.Y.Z
    ```
 3. Approve the `release` deployment when the build has passed.
 
 If a run fails part way, fix the cause and rerun the failed jobs. Publishing skips a crate whose
-version is already on crates.io, so a rerun after a failed release step goes on to create the
-release. Never move or reuse a tag (crates.io versions are permanent): if the tagged commit
+version is already on crates.io, and the release step uploads the assets again if the release
+already exists, so a rerun picks up where the last one stopped. Never move or reuse a tag (crates.io versions are permanent): if the tagged commit
 itself is wrong, release the next patch version instead.

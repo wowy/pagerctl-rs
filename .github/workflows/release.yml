@@ -21,8 +21,10 @@ defaults:
   run:
     shell: bash # with -o pipefail, unlike the default shell
 
+# One group per tag: a single shared group would keep only one pending run, so a tag pushed while
+# another waits for approval could cancel a third and drop its release.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -119,10 +121,17 @@ jobs:
           if [ ${#packages[@]} -gt 0 ]; then
               cargo publish --locked "${packages[@]}"
           fi
+      # A rerun after the release was created but its uploads failed replaces the assets instead.
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
-              --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/release/"*
+          assets=("$RUNNER_TEMP/release/"*)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              echo "The release for $GITHUB_REF_NAME exists; uploading its assets again"
+              gh release upload "$GITHUB_REF_NAME" --clobber "${assets[@]}"
+          else
+              gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+                  --notes-file "$RUNNER_TEMP/notes.md" "${assets[@]}"
+          fi

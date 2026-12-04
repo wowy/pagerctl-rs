@@ -7,7 +7,8 @@
 # It checks that:
 # - the tag is vX.Y.Z;
 # - pagerctl and pagerctl-assetgen are both at X.Y.Z, and pagerctl-assetgen requires pagerctl ^X.Y.Z;
-# - CHANGELOG.md has a "## [X.Y.Z] - YYYY-MM-DD" section;
+# - Cargo.lock is up to date (release.yml publishes with --locked);
+# - CHANGELOG.md has a non-empty "## [X.Y.Z] - YYYY-MM-DD" section;
 # - HEAD is on origin's main.
 #
 # It reports every failed check, not just the first. Needs cargo, jq and git.
@@ -46,8 +47,16 @@ if [ "$req" != "^$version" ]; then
     fail "pagerctl-assetgen requires pagerctl '${req:-nothing}', not ^$version (workspace.dependencies)"
 fi
 
+# cargo test and cargo build rewrite a stale lockfile without a word; cargo publish --locked won't.
+if ! lock_error=$(cargo metadata --locked --format-version 1 --manifest-path "$root/Cargo.toml" 2>&1 >/dev/null); then
+    fail "Cargo.lock is out of date: run cargo update --workspace and commit it"$'\n'"$lock_error"
+fi
+
 if ! grep -Eq "^## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" CHANGELOG.md; then
     fail "CHANGELOG.md has no '## [$version] - YYYY-MM-DD' section"
+# The notes come from the section, so it must have a body; release-notes.sh says why if not.
+elif ! "$root/tools/release-notes.sh" "$version" >/dev/null; then
+    fail "release-notes.sh can't write the notes for $version"
 fi
 
 if ! git fetch --quiet --no-tags origin main; then

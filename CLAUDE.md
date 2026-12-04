@@ -102,7 +102,7 @@ docstring for the format.
 ## Repo rules
 
 - Fonts and images for tests come from the upstream checkout. **Never commit Arial** (proprietary);
-  it may ship in the CI payload artifact only.
+  it may ship only in the packaged demo payload (the CI artifact and the GitHub release assets).
 - CI is Ubuntu only (`ubuntu-latest`, i.e. 26.04, for FreeType 2.14.2). The `device` job packages
   the payload under `$RUNNER_TEMP`, not `target/`, because rust-cache saves a pruned `target/`.
 - Nightly and Zig versions are pinned in `tools/toolchain.env`; bump them deliberately in a PR.
