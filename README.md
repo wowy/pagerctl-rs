@@ -81,8 +81,8 @@ The Pager is an MT7628 (MIPS 24KEc, 32-bit little-endian) running OpenWrt on mus
   `python3 -m ziglang` before `zig`, so a stray `ziglang` in your Python wins over the `zig` on
   `PATH`.
 
-This repository pins the versions CI tests with in `tools/toolchain.env` (`NIGHTLY`,
-`ZIG_VERSION`, and the wheel's `ZIG_WHEEL_SHA256`). To build the demo payload with them:
+This repository pins the versions CI tests with in `tools/toolchain.env` (`NIGHTLY` and
+`ZIG_VERSION`). To build the demo payload with them:
 
 ```sh
 . tools/toolchain.env

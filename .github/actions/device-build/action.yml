@@ -11,7 +11,7 @@ description: >-
 inputs:
   cache:
     description: >-
-      'true' to restore and save the Rust build cache. A release passes 'false', so a tag build
+      'true' to restore and save the Rust and Zig caches. A release passes 'false', so a tag build
       never restores a cache that another run wrote.
     default: 'true'
 
@@ -24,8 +24,8 @@ runs:
   using: composite
   steps:
     # GITHUB_ENV takes only KEY=VALUE lines, so leave out the file's comments. The GITHUB_ENV
-    # writes here come from committed files and $RUNNER_TEMP, and the callers run on push and
-    # pull_request only, never pull_request_target.
+    # write comes from a committed file, and the callers run on push and pull_request only, never
+    # pull_request_target.
     - name: Read pinned toolchain
       shell: bash
       run: grep -E '^[A-Z][A-Z0-9_]*=' tools/toolchain.env >> "$GITHUB_ENV" # zizmor: ignore[github-env]
@@ -33,20 +33,26 @@ runs:
       with:
         toolchain: ${{ env.NIGHTLY }}
         components: rust-src
-    # Zig comes from the Zig project's `ziglang` wheel on PyPI, hash-pinned in toolchain.env.
-    # cargo-zigbuild runs `python3 -m ziglang` before looking for a `zig` binary, so pointing it
-    # at the venv's Python is all it needs.
-    - name: Install Zig (PyPI ziglang wheel)
+    # The Zig project recommends mlugg/setup-zig. It downloads ZIG_VERSION from the community
+    # mirrors (ziglang.org as a last resort), checks the tarball's minisign signature, and puts
+    # `zig` on PATH. It still declares Node 20, so the runner prints a deprecation warning; it
+    # works on Node 24.
+    - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      with:
+        version: ${{ env.ZIG_VERSION }}
+        use-cache: ${{ inputs.cache }}
+    # cargo-zigbuild runs `python3 -m ziglang` before looking for `zig` on PATH, so a `ziglang`
+    # module in the runner's Python would quietly win over the pinned Zig.
+    - name: Check Zig
       shell: bash
-      run: | # zizmor: ignore[github-env]
-        python3 -m venv "$RUNNER_TEMP/zig"
-        echo "ziglang==$ZIG_VERSION --hash=sha256:$ZIG_WHEEL_SHA256" > "$RUNNER_TEMP/zig-requirements.txt"
-        "$RUNNER_TEMP/zig/bin/pip" install --quiet --only-binary=:all: --require-hashes \
-          -r "$RUNNER_TEMP/zig-requirements.txt"
-        version=$("$RUNNER_TEMP/zig/bin/python3" -m ziglang version)
+      run: |
+        version=$(zig version)
         echo "zig $version"
         test "$version" = "$ZIG_VERSION"
-        echo "CARGO_ZIGBUILD_PYTHON_PATH=$RUNNER_TEMP/zig/bin/python3" >> "$GITHUB_ENV"
+        if python3 -c 'import ziglang' 2>/dev/null; then
+            echo "python3 has a ziglang module, which cargo-zigbuild would use instead of zig" >&2
+            exit 1
+        fi
     - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
       with:
         tool: cargo-zigbuild
