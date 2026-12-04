@@ -18,9 +18,19 @@ pagerctl-rs/
   images/prewarm/test_image.jpg.284x160.r270.nbg
 ```
 
-Get it from the `pagerctl-rs-payload-mipsel-unknown-linux-musl` artifact of a CI run (a tarball,
-so the binary stays executable), or build it yourself (see "Building for the Pager" in the main
-README):
+Download `pagerctl-rs-payload-mipsel-unknown-linux-musl-<version>.tar.gz` and its `.sha256` from
+the [latest release](https://github.com/wowy/pagerctl-rs/releases/latest), check it and unpack
+it:
+
+```sh
+shasum -a 256 -c pagerctl-rs-payload-mipsel-unknown-linux-musl-<version>.tar.gz.sha256
+mkdir -p target/payload
+tar -C target/payload -xzf pagerctl-rs-payload-mipsel-unknown-linux-musl-<version>.tar.gz
+```
+
+Every CI run on `main` also uploads the same tarball as its
+`pagerctl-rs-payload-mipsel-unknown-linux-musl` artifact. Or build it yourself (see "Building
+for the Pager" in the main README):
 
 ```sh
 tools/package-payload.sh "target/$MIPS_TARGET/release/pagerctl-demo" target/payload/pagerctl-rs

@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-pagerctl = { path = "../pagerctl" }
+pagerctl.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

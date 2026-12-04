@@ -6,7 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+readme = "README.md"
+keywords = ["hak5", "pineapple", "pager", "font-atlas", "assets"]
+categories = ["command-line-utilities", "graphics", "embedded"]
+# The atlas test needs the upstream pagerctl.py checkout, so it stays out of the package.
+include = ["src/**", "README.md", "LICENSE"]
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
@@ -18,5 +22,5 @@ image = { version = "0.25.10", default-features = false, features = [
     "bmp", "dds", "gif", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp",
 ] }
 png = "0.18.1"
-pagerctl = { path = "../pagerctl", features = ["encode"] }
+pagerctl = { workspace = true, features = ["encode"] }
 serde_json = "1.0.154"

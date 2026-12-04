@@ -6,12 +6,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A Rust port of [pagerctl.py](https://github.com/pineapple-pager-projects/pagerctl.py), the graphics,
 input and hardware library for the WiFi Pineapple Pager (MT7628, MIPS 24KEc, 32-bit little-endian,
-OpenWrt/musl). **pagerctl.py is the reference implementation**: the port must produce the same
-framebuffer bytes, return values, firmware commands and sysfs writes, and `pagerctl-assetgen` must
-write the same asset files as upstream's `tools/build_assets.py`, byte for byte. Python quirks
-(no-clip `fill_rect` that drops whole rows, round-half-to-even, nearest-font-size ties keeping the
-first in file order, and so on) are preserved deliberately; don't "fix" them without a parity
-scene showing upstream agrees.
+OpenWrt/musl). **pagerctl.py is the reference implementation, and the rule is to aim for parity
+with it**: by default the port produces the same framebuffer bytes, return values, firmware
+commands and sysfs writes, and `pagerctl-assetgen` writes the same asset files as upstream's
+`tools/build_assets.py`, byte for byte. Python quirks (no-clip `fill_rect` that drops whole rows,
+round-half-to-even, nearest-font-size ties keeping the first in file order, and so on) are
+preserved deliberately.
+
+Diverging needs a good reason (a bug fix, not idiomatic Rust, a missing feature, a platform limit)
+**and the user's agreement first**: propose it, don't just do it. An agreed divergence is
+documented in the differing item's doc comment and the PR, and the parity tests stay honest (never
+edit a scene to make it pass). `CONTRIBUTING.md` § "Parity with upstream" has the full rule.
 
 The upstream checkout lives next to this repo at `../pagerctl.py` (or `$PAGERCTL_PY_REPO`) and
 must be at the commit in `tools/parity/UPSTREAM_REV` with no local edits. Bumping upstream is a

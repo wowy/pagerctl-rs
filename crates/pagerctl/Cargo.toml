@@ -6,11 +6,21 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["hak5", "pineapple", "pager", "framebuffer", "embedded"]
+categories = ["embedded", "graphics", "hardware-support"]
+# The parity test needs the workspace's scenes and the upstream pagerctl.py checkout, so it
+# stays out of the package.
+include = ["src/**", "README.md", "LICENSE"]
 
 [features]
 # Writers for the asset formats, for the host-side builder (pagerctl-assetgen). The device
 # binary leaves them out.
 encode = []
+
+# Document the asset-format writers too.
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 bitflags = "2"
