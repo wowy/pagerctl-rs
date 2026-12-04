@@ -11,10 +11,10 @@ use pagerctl::formats::{self, Plane};
 use crate::Error;
 use crate::resample::{resize, resize_rgba};
 
-/// A decoded image, and the transparent colour Pillow keeps aside for a 16-bit PNG.
+/// A decoded image, and the transparent color Pillow keeps aside for a 16-bit PNG.
 pub struct Source {
     img: DynamicImage,
-    /// A 16-bit grey or RGB PNG's `tRNS` colour, as written (grey repeated three times).
+    /// A 16-bit gray or RGB PNG's `tRNS` color, as written (gray repeated three times).
     trns16: Option<[u16; 3]>,
 }
 
@@ -33,11 +33,11 @@ pub fn open(path: &Path) -> Result<Source, Error> {
     Ok(Source { img, trns16: None })
 }
 
-/// A 16-bit grey or RGB PNG with a `tRNS` colour, decoded without expanding it to alpha, or
+/// A 16-bit gray or RGB PNG with a `tRNS` color, decoded without expanding it to alpha, or
 /// `None` for any other file.
 ///
-/// The image crate turns the colour into an alpha channel, comparing all 16 bits. Pillow reads
-/// the samples as for any 16-bit PNG and keeps the colour aside, then compares it with the
+/// The image crate turns the color into an alpha channel, comparing all 16 bits. Pillow reads
+/// the samples as for any 16-bit PNG and keeps the color aside, then compares it with the
 /// samples only when converting to RGBA, after they are cut to 8 bits (see [`to_rgba`]).
 fn png16_with_trns(bytes: &[u8]) -> Result<Option<Source>, png::DecodingError> {
     use png::{BitDepth, ColorType};
@@ -49,8 +49,8 @@ fn png16_with_trns(bytes: &[u8]) -> Result<Option<Source>, png::DecodingError> {
         return Ok(None);
     };
     let info = reader.info();
-    let (w, h, colour) = (info.width, info.height, info.color_type);
-    let trns = match (&info.trns, info.bit_depth, colour) {
+    let (w, h, color) = (info.width, info.height, info.color_type);
+    let trns = match (&info.trns, info.bit_depth, color) {
         (Some(t), BitDepth::Sixteen, ColorType::Grayscale | ColorType::Rgb) => t.to_vec(),
         _ => return Ok(None),
     };
@@ -62,7 +62,7 @@ fn png16_with_trns(bytes: &[u8]) -> Result<Option<Source>, png::DecodingError> {
             .collect()
     };
     let t = be(&trns);
-    let trns16 = match (colour, t.as_slice()) {
+    let trns16 = match (color, t.as_slice()) {
         (ColorType::Grayscale, &[g, ..]) => [g; 3],
         (ColorType::Rgb, &[r, g, b, ..]) => [r, g, b],
         _ => return Ok(None), // a short tRNS: Pillow refuses it, as the image crate will
@@ -70,7 +70,7 @@ fn png16_with_trns(bytes: &[u8]) -> Result<Option<Source>, png::DecodingError> {
     let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
     let frame = reader.next_frame(&mut buf)?;
     let samples = be(&buf[..frame.buffer_size()]);
-    let img = match colour {
+    let img = match color {
         ColorType::Grayscale => ImageBuffer::from_raw(w, h, samples).map(DynamicImage::ImageLuma16),
         _ => ImageBuffer::from_raw(w, h, samples).map(DynamicImage::ImageRgb16),
     };
@@ -80,22 +80,22 @@ fn png16_with_trns(bytes: &[u8]) -> Result<Option<Source>, png::DecodingError> {
     }))
 }
 
-/// A 16-bit colour or alpha sample to 8 bits, as Pillow reads 16-bit PNGs: the high byte.
+/// A 16-bit color or alpha sample to 8 bits, as Pillow reads 16-bit PNGs: the high byte.
 fn high(v: u16) -> u8 {
     (v >> 8) as u8
 }
 
-/// A 16-bit grey sample to 8 bits. Pillow keeps 16-bit grey whole (mode `I;16`) and its
-/// conversion to RGB clips it, rather than taking the high byte as for colour.
+/// A 16-bit gray sample to 8 bits. Pillow keeps 16-bit gray whole (mode `I;16`) and its
+/// conversion to RGB clips it, rather than taking the high byte as for color.
 fn clip(v: u16) -> u8 {
     v.min(255) as u8
 }
 
-/// `Image.convert("RGBA")`: grey is replicated, and a missing alpha is opaque. Palettes and
+/// `Image.convert("RGBA")`: gray is replicated, and a missing alpha is opaque. Palettes and
 /// 8-bit `tRNS` transparency are already expanded by the decoder.
 ///
-/// A 16-bit PNG's `tRNS` colour is applied as Pillow's `rgbT2a` does: a pixel whose 8-bit
-/// colour equals the low byte of each of the colour's samples turns transparent.
+/// A 16-bit PNG's `tRNS` color is applied as Pillow's `rgbT2a` does: a pixel whose 8-bit
+/// color equals the low byte of each of the color's samples turns transparent.
 pub fn to_rgba(src: &Source) -> Plane<[u8; 4]> {
     let rgba = convert_rgba(&src.img);
     match src.trns16 {
@@ -145,7 +145,7 @@ fn convert_rgba(img: &DynamicImage) -> Plane<[u8; 4]> {
 }
 
 /// `Image.convert("RGB")`: as [`to_rgba`], with the alpha dropped (not composited) and the
-/// `tRNS` colour ignored.
+/// `tRNS` color ignored.
 pub fn to_rgb(src: &Source) -> Plane<[u8; 3]> {
     convert_rgba(&src.img).map(|[r, g, b, _]| [r, g, b])
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare pagerctl-assetgen with upstream's tools/build_assets.py on synthetic images.
 
-Generates a tree of PNG and BMP images in the modes Pillow reads (palette, grey, 16-bit,
+Generates a tree of PNG and BMP images in the modes Pillow reads (palette, gray, 16-bit,
 with and without alpha or tRNS) and two themes, copies it twice, runs build_assets.py on one
 copy (images, then prewarm) and pagerctl-assetgen on the other, then requires every file in the
 two trees to be byte-identical.
@@ -50,25 +50,25 @@ def sprite(h, w):
 
 
 def save_png16(path, arr, trns=None):
-    """A 16-bit PNG, written by hand: Pillow can't write 16-bit colour, or a tRNS for it."""
+    """A 16-bit PNG, written by hand: Pillow can't write 16-bit color, or a tRNS for it."""
     if arr.ndim == 2:
         arr = arr[:, :, None]
     h, w, c = arr.shape
-    colour = {1: 0, 2: 4, 3: 2, 4: 6}[c]
+    color = {1: 0, 2: 4, 3: 2, 4: 6}[c]
     raw = b"".join(b"\x00" + arr[r].astype(">u2").tobytes() for r in range(h))
     def chunk(t, d):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n")
-        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 16, colour, 0, 0, 0)))
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 16, color, 0, 0, 0)))
         if trns is not None:
             f.write(chunk(b"tRNS", struct.pack(f">{len(trns)}H", *trns)))
         f.write(chunk(b"IDAT", zlib.compress(raw)))
         f.write(chunk(b"IEND", b""))
 
 
-def grey16_trns():
-    """16-bit grey whose tRNS (456) Pillow compares, as 200, with samples clipped to 255."""
+def gray16_trns():
+    """16-bit gray whose tRNS (456) Pillow compares, as 200, with samples clipped to 255."""
     a = noise(6, 7, 0, np.uint16, 65536)
     a[0, :3] = 200   # Pillow: transparent; a 16-bit comparison: opaque
     a[1, :3] = 456   # Pillow: 255, opaque; a 16-bit comparison: transparent
@@ -96,25 +96,25 @@ def make_tree(root):
     os.makedirs(os.path.join(img, "prewarm"))
     Image.fromarray(noise(17, 23, 3), "RGB").save(os.path.join(img, "rgb.png"))
     Image.fromarray(noise(9, 31, 4), "RGBA").save(os.path.join(img, "rgba.png"))
-    Image.fromarray(noise(12, 7, 0), "L").save(os.path.join(img, "grey.png"))
-    Image.fromarray(noise(5, 6, 2), "LA").save(os.path.join(img, "sub", "grey_alpha.png"))
+    Image.fromarray(noise(12, 7, 0), "L").save(os.path.join(img, "gray.png"))
+    Image.fromarray(noise(5, 6, 2), "LA").save(os.path.join(img, "sub", "gray_alpha.png"))
     p = Image.fromarray(noise(11, 13, 0, hi=16), "P")
     p.putpalette(list(noise(1, 16, 3).flatten()))
     p.save(os.path.join(img, "palette.png"))
     p.save(os.path.join(img, "palette_trns.png"), transparency=3)
     Image.fromarray(noise(8, 8, 3), "RGB").save(os.path.join(img, "rgb_trns.png"), transparency=(1, 2, 3))
     Image.fromarray(noise(10, 9, 0) > 127).save(os.path.join(img, "bilevel.png"))
-    save_png16(os.path.join(img, "grey16.png"), noise(6, 5, 0, np.uint16, 65536))
+    save_png16(os.path.join(img, "gray16.png"), noise(6, 5, 0, np.uint16, 65536))
     save_png16(os.path.join(img, "rgb16.png"), noise(4, 7, 3, np.uint16, 65536))
     save_png16(os.path.join(img, "rgba16.png"), noise(5, 3, 4, np.uint16, 65536))
     save_png16(os.path.join(img, "sub", "la16.png"), noise(3, 4, 2, np.uint16, 65536))
     Image.fromarray(noise(14, 15, 3), "RGB").save(os.path.join(img, "rgb.bmp"))
-    Image.fromarray(noise(6, 9, 0), "L").save(os.path.join(img, "grey.bmp"))
+    Image.fromarray(noise(6, 9, 0), "L").save(os.path.join(img, "gray.bmp"))
     p.save(os.path.join(img, "palette.bmp"))
     Image.fromarray(noise(3, 5, 3), "RGB").save(os.path.join(img, "UPPER.PNG"))
-    save_png16(os.path.join(img, "grey16_trns.png"), *grey16_trns())
+    save_png16(os.path.join(img, "gray16_trns.png"), *gray16_trns())
     save_png16(os.path.join(img, "rgb16_trns.png"), *rgb16_trns())
-    Image.fromarray(noise(7, 7, 0, hi=4), "L").save(os.path.join(img, "grey_trns.png"), transparency=2)
+    Image.fromarray(noise(7, 7, 0, hi=4), "L").save(os.path.join(img, "gray_trns.png"), transparency=2)
     # Other formats under a .png name: Pillow opens files by their contents.
     gif(os.path.join(img, "gif_inside.png"), transparency=3)
     Image.fromarray(noise(9, 11, 3), "RGB").save(os.path.join(img, "tiff_inside.png"), format="TIFF")
@@ -149,10 +149,10 @@ def make_tree(root):
         Image.fromarray(noise(h, w, 3), "RGB").save(os.path.join(ti, name))
     sprite(64, 64).save(os.path.join(ti, "status", "happy.png"))
     sprite(300, 200).save(os.path.join(ti, "status", "mood", "big.png"))
-    sprite(20, 33).convert("LA").save(os.path.join(ti, "status", "grey.png"))
+    sprite(20, 33).convert("LA").save(os.path.join(ti, "status", "gray.png"))
     Image.fromarray(noise(40, 40, 3), "RGB").save(os.path.join(ti, "status", "opaque.png"))
     p.save(os.path.join(ti, "status", "palette_trns.png"), transparency=0)
-    save_png16(os.path.join(ti, "status", "grey16_trns.png"), *grey16_trns())
+    save_png16(os.path.join(ti, "status", "gray16_trns.png"), *gray16_trns())
     save_png16(os.path.join(ti, "status", "rgb16_trns.png"), *rgb16_trns())
     gif(os.path.join(ti, "status", "gif.png"), transparency=5)
     Image.fromarray(noise(12, 9, 4), "RGBA").save(os.path.join(ti, "status", "webp.png"), format="WEBP", lossless=True)

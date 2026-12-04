@@ -25,3 +25,6 @@ rustc-ice-*.txt
 
 # Python venv for tools/parity/assets_parity.py (see README)
 .venv/
+
+# Python bytecode from running the tools/parity scripts
+__pycache__/
