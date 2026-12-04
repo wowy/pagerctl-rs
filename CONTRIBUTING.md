@@ -122,7 +122,8 @@ CI runs it in the `assets-parity` job.
 `tools/mips-test.sh` (Linux; needs qemu-user, jq, Zig, cargo-zigbuild and the pinned nightly)
 builds the device crates for mipsel and runs their tests and the smoke binary under qemu-mipsel as
 a MIPS 24KEc. It refuses to run with `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` set, since
-either would replace the `relocation-model=static` flag. On macOS, rely on CI's `device` job. The README's
+either would replace the `relocation-model=static` flag, or when the Zig cargo-zigbuild would use
+(python3's `ziglang` module if there is one, otherwise `zig` on `PATH`) isn't `ZIG_VERSION`. On macOS, rely on CI's `device` job. The README's
 [Building for the Pager](README.md#building-for-the-pager) covers the toolchain. Always pass `-p` with device crates only (`pagerctl`, `pagerctl-demo`, `mips-smoke`), never
 `--workspace`: `pagerctl-assetgen` is host-only.
 

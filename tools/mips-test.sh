@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the device crates' tests, and the smoke and demo binaries, for mipsel the same way as a
 # release build, then run the tests and the smoke binary under qemu-mipsel as a MIPS 24KEc.
-# Linux only: needs qemu-user, jq, Zig, cargo-zigbuild and the nightly named in
-# tools/toolchain.env with rust-src.
+# Linux only: needs qemu-user, jq, cargo-zigbuild, and the Zig and nightly (with rust-src)
+# named in tools/toolchain.env. It checks the Zig version before building.
 #
 # Never export RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS around this script: either replaces the MIPS
 # relocation-model=static in .cargo/config.toml (see the comment there).
@@ -20,6 +20,23 @@ for var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
         exit 2
     fi
 done
+
+# Check the Zig that cargo-zigbuild will use is the one CI pins, as CI's "Check Zig" step does.
+# cargo-zigbuild runs `python3 -m ziglang` when python3 has that module, and only otherwise the
+# `zig` on PATH, so check whichever of the two it will pick.
+if python3 -c 'import ziglang' 2>/dev/null; then
+    zig=(python3 -m ziglang)
+elif command -v zig >/dev/null; then
+    zig=(zig)
+else
+    echo "mips-test: no Zig found (neither python3's ziglang nor zig on PATH)" >&2
+    exit 2
+fi
+zig_version=$("${zig[@]}" version)
+if [ "$zig_version" != "$ZIG_VERSION" ]; then
+    echo "mips-test: cargo-zigbuild would use Zig $zig_version (${zig[*]}); tools/toolchain.env pins $ZIG_VERSION" >&2
+    exit 2
+fi
 
 # Crates built for the device. Never --workspace: host-only crates do not build for MIPS.
 PACKAGES=(-p pagerctl -p pagerctl-demo -p mips-smoke)
