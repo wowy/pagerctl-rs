@@ -42,7 +42,7 @@ for crate in pagerctl pagerctl-assetgen; do
     fi
 done
 req=$(jq -r '.packages[] | select(.name == "pagerctl-assetgen") | .dependencies[]
-             | select(.name == "pagerctl") | .req' <<<"$metadata")
+             | select(.name == "pagerctl" and .kind == null) | .req' <<<"$metadata")
 if [ "$req" != "^$version" ]; then
     fail "pagerctl-assetgen requires pagerctl '${req:-nothing}', not ^$version (workspace.dependencies)"
 fi

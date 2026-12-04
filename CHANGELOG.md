@@ -5,8 +5,9 @@ payload are recorded here. The format follows [Keep a Changelog](https://keepach
 and the crates follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) as Cargo applies
 it to 0.x versions: a minor bump (0.1 → 0.2) may break the API, a patch release won't.
 
-Each release's GitHub release notes are its section here, followed by links to the crates and the
-demo payload's details (`tools/release-notes.sh`).
+From 0.1.1 on, each GitHub release's notes are its section here, followed by links to the crates
+and the demo payload's details (`tools/release-notes.sh`). The 0.1.0 release notes were written
+by hand.
 
 ## [Unreleased]
 

@@ -38,8 +38,8 @@ changes=$(awk -v heading="## [$version]" '
     /^ *```/ { flush(); print; fence = !fence; next }
     fence { print; next }
     /^ *$/ { flush(); print ""; next }
-    /^ *([-*+>#|]|[0-9]+\.) / || !have || !joinable {
-        flush(); buf = $0; have = 1; joinable = $0 !~ /^ *(#+|>|\|) /; next
+    /^ *([-*+] |[0-9]+\. |#+( |$)|>|\|)/ || !have || !joinable {
+        flush(); buf = $0; have = 1; joinable = $0 !~ /^ *(#+( |$)|>|\|)/; next
     }
     { sub(/^ +/, ""); buf = buf " " $0 }
     END { flush() }
