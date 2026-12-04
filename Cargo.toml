@@ -10,7 +10,7 @@ repository = "https://github.com/wowy/pagerctl-rs"
 
 [workspace.dependencies]
 libc = "0.2"
-pagerctl = { version = "0.1.0", path = "crates/pagerctl" }
+pagerctl = { version = "0.1.1", path = "crates/pagerctl" }
 
 # The device binary is copied onto a small flash part, so optimize for size.
 [profile.release]
