@@ -22,7 +22,7 @@ pub use font::Font;
 pub use geom::Rotation;
 pub use hw::{RtttlMode, rtttl};
 pub use image::Image;
-pub use input::{ButtonState, Buttons, Event, EventKind};
+pub use input::{ButtonState, Buttons, Event, EventKind, InputHandle};
 pub use pager::{AnyBackend, Config, Pager};
 
 /// Width of the panel in native pixels (the framebuffer's row length).

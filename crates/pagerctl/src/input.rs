@@ -2,7 +2,8 @@
 //!
 //! A reader thread decodes events into shared state: which buttons are held, which were pressed
 //! or released since the last [`Pager::poll_input`](crate::Pager::poll_input), and a queue of the
-//! last 128 press and release events, as pagerctl.py keeps them.
+//! last 128 press and release events, as pagerctl.py keeps them. An [`InputHandle`] reads the
+//! same queue from another thread.
 //!
 //! Known gap, shared with pagerctl.py: if the kernel drops events (`SYN_DROPPED`) and a release
 //! is among them, that button stays held until it is pressed and released again
@@ -14,7 +15,7 @@ use std::io::{self, PipeReader, PipeWriter, Read};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Size in bytes of one `struct input_event` as the Pager's kernel writes it.
 ///
@@ -175,6 +176,77 @@ impl Shared {
         self.state().closed = true;
         self.changed.notify_all();
     }
+
+    /// Takes the oldest queued event, waiting up to `timeout` (`None`: without limit) for one.
+    /// `None` on timeout, or once input has closed with nothing queued.
+    fn wait_event(&self, timeout: Option<Duration>) -> Option<Event> {
+        let waiting = |state: &mut State| state.events.is_empty() && !state.closed;
+        let state = self.state();
+        let mut state = match timeout {
+            None => self
+                .changed
+                .wait_while(state, waiting)
+                .unwrap_or_else(|e| e.into_inner()),
+            Some(timeout) => {
+                self.changed
+                    .wait_timeout_while(state, timeout, waiting)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0
+            }
+        };
+        state.events.pop_front()
+    }
+
+    fn next_event(&self) -> Option<Event> {
+        self.state().events.pop_front()
+    }
+}
+
+/// A handle onto a [`Pager`](crate::Pager)'s input, for another thread to wait on, from
+/// [`Pager::input`](crate::Pager::input). It is `Clone + Send + Sync`.
+///
+/// It reads the same queue as [`Pager::get_input_event`](crate::Pager::get_input_event), so an
+/// event goes to whichever reader takes it first. Dropping the `Pager` stops the reader and
+/// closes the queue, which releases any thread blocked in [`wait_event`](Self::wait_event). With
+/// no input source the queue is closed from the start.
+#[derive(Debug, Clone)]
+pub struct InputHandle {
+    shared: Arc<Shared>,
+}
+
+impl InputHandle {
+    /// The next press or release, waiting up to `timeout` (`None`: until one comes or input
+    /// closes). `None` on timeout, or once input has closed and the queue is empty.
+    ///
+    /// With a timeout, `None` can mean either, so a loop that waits with one should check
+    /// [`is_closed`](Self::is_closed) to stop, rather than spin once input has closed:
+    ///
+    /// ```no_run
+    /// # use std::time::Duration;
+    /// # fn run(handle: pagerctl::InputHandle) {
+    /// loop {
+    ///     match handle.wait_event(Some(Duration::from_millis(100))) {
+    ///         Some(event) => println!("{event:?}"),
+    ///         None if handle.is_closed() => break,
+    ///         None => {} // timed out: do periodic work here
+    ///     }
+    /// }
+    /// # }
+    /// ```
+    pub fn wait_event(&self, timeout: Option<Duration>) -> Option<Event> {
+        self.shared.wait_event(timeout)
+    }
+
+    /// The oldest queued press or release, if any, without waiting.
+    pub fn next_event(&self) -> Option<Event> {
+        self.shared.next_event()
+    }
+
+    /// Whether input has closed: the `Pager` was dropped, the device stopped delivering, or
+    /// there was never an input source. Events queued before then can still be read.
+    pub fn is_closed(&self) -> bool {
+        self.shared.state().closed
+    }
 }
 
 /// The input side of a `Pager`: shared state, and the reader thread if there is an input source.
@@ -223,6 +295,14 @@ impl Input {
         self.shared.close();
     }
 
+    pub fn handle(&self) -> InputHandle {
+        InputHandle {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Skips releases and returns the first press, holding the lock from one to the other, so
+    /// that another reader of the queue cannot take the press after a release is skipped.
     pub fn wait_button(&self) -> Buttons {
         let mut state = self.shared.state();
         loop {
@@ -251,7 +331,7 @@ impl Input {
     }
 
     pub fn next_event(&self) -> Option<Event> {
-        self.shared.state().events.pop_front()
+        self.shared.next_event()
     }
 
     pub fn has_events(&self) -> bool {

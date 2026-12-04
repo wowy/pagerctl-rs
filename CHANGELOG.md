@@ -17,6 +17,11 @@ by hand.
   rotation, so layout code can fit strings without a `Pager`. `Pager::ttf_width` and
   `Pager::ttf_height` now call them, so the two always agree
   ([#20](https://github.com/wowy/pagerctl-rs/issues/20)).
+- `Pager::input` returns an `InputHandle` onto the input queue, which another thread can block
+  on with `InputHandle::wait_event` (with an optional timeout), so an app that draws on one
+  thread can get button presses on another the moment they come. It reads the same queue as
+  `get_input_event`, and dropping the `Pager` releases its waiters
+  ([#21](https://github.com/wowy/pagerctl-rs/issues/21)).
 
 ## [0.1.1] - 2026-12-04
 
