@@ -11,6 +11,13 @@ by hand.
 
 ## [Unreleased]
 
+### Added
+
+- `Font::text_width` and `Font::line_height` measure text with a `Font` alone, at a given
+  rotation, so layout code can fit strings without a `Pager`. `Pager::ttf_width` and
+  `Pager::ttf_height` now call them, so the two always agree
+  ([#20](https://github.com/wowy/pagerctl-rs/issues/20)).
+
 ## [0.1.1] - 2026-12-04
 
 The first release published by CI, from a tag, with crates.io trusted publishing. Nothing in the
