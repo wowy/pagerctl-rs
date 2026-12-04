@@ -375,7 +375,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pagerctl-assets"
+name = "pagerctl-assetgen"
 version = "0.1.0"
 dependencies = [
  "clap",

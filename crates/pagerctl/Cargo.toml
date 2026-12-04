@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# Writers for the asset formats, for the host-side builder (pagerctl-assets). The device
+# Writers for the asset formats, for the host-side builder (pagerctl-assetgen). The device
 # binary leaves them out.
 encode = []
 

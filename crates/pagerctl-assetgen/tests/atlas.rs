@@ -1,4 +1,4 @@
-//! The atlases pagerctl-assets builds must be byte-identical to the ones upstream pagerctl.py
+//! The atlases pagerctl-assetgen builds must be byte-identical to the ones upstream pagerctl.py
 //! commits, which its `tools/build_assets.py` made with Pillow.
 //!
 //! The upstream checkout is `../pagerctl.py` next to this repo, or `$PAGERCTL_PY_REPO`, at the
@@ -75,7 +75,7 @@ fn fonts_match_upstream_atlases() {
     let Some(upstream) = upstream_fonts() else {
         return;
     };
-    let work = std::env::temp_dir().join(format!("pagerctl-assets-atlas-{}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("pagerctl-assetgen-atlas-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).unwrap();
     let mut fonts: Vec<_> = fs::read_dir(&upstream)
@@ -90,13 +90,13 @@ fn fonts_match_upstream_atlases() {
     }
 
     // build_assets.py's defaults, which made the committed atlases.
-    let status = Command::new(env!("CARGO_BIN_EXE_pagerctl-assets"))
+    let status = Command::new(env!("CARGO_BIN_EXE_pagerctl-assetgen"))
         .arg("--root")
         .arg(&work)
         .arg("fonts")
         .status()
         .unwrap();
-    assert!(status.success(), "pagerctl-assets fonts: {status}");
+    assert!(status.success(), "pagerctl-assetgen fonts: {status}");
 
     let mut wrong = Vec::new();
     for f in &fonts {

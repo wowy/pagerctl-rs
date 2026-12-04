@@ -1,4 +1,4 @@
-//! `pagerctl-assets`: builds the assets pagerctl-rs draws, on a host. A port of pagerctl.py's
+//! `pagerctl-assetgen`: builds the assets pagerctl-rs draws, on a host. A port of pagerctl.py's
 //! `tools/build_assets.py`, writing the same files:
 //!
 //! - `fonts`: a `<font>.fatlas` glyph atlas next to every `.ttf` and `.otf` under `--root`;
@@ -96,7 +96,7 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("pagerctl-assets: {e}");
+            eprintln!("pagerctl-assetgen: {e}");
             ExitCode::FAILURE
         }
     }
@@ -495,7 +495,7 @@ mod tests {
     #[test]
     fn find_walks_like_build_assets() {
         let base =
-            std::env::temp_dir().join(format!("pagerctl-assets-walk-{}", std::process::id()));
+            std::env::temp_dir().join(format!("pagerctl-assetgen-walk-{}", std::process::id()));
         let (root, outside) = (base.join("root"), base.join("outside"));
         let _ = fs::remove_dir_all(&base);
         for d in [root.join("sub"), root.join("prewarm"), outside.clone()] {
