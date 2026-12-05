@@ -209,6 +209,13 @@ impl Shared {
 /// event goes to whichever reader takes it first. Dropping the `Pager` stops the reader and
 /// closes the queue, which releases any thread blocked in [`wait_event`](Self::wait_event). With
 /// no input source the queue is closed from the start.
+///
+/// The `Pager`'s own readers take from the queue too:
+/// [`wait_button`](crate::Pager::wait_button) discards the releases ahead of the press it
+/// returns, and [`clear_input_events`](crate::Pager::clear_input_events) empties the queue. A
+/// thread that must see every event should be the queue's only reader.
+///
+/// pagerctl.py has no counterpart: it has no threads to hand its queue to.
 #[derive(Debug, Clone)]
 pub struct InputHandle {
     shared: Arc<Shared>,
