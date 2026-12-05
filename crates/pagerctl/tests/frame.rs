@@ -43,35 +43,65 @@ fn pager_frame_matches_drawn_pixels_when_rotated() {
     }
 }
 
+/// Where `flip` puts logical (`x`, `y`) on the surface, worked out by hand: the native (row,
+/// column) for the rotation, then the reversal `flip` makes in landscape.
+fn surface_index(rot: Rotation, x: usize, y: usize) -> usize {
+    let (last_row, last_col) = (NATIVE_HEIGHT - 1, NATIVE_WIDTH - 1);
+    let (row, col) = match rot {
+        Rotation::R0 => (y, x),
+        Rotation::R90 => (x, last_col - y),
+        Rotation::R180 => (last_row - y, last_col - x),
+        Rotation::R270 => (last_row - x, y),
+    };
+    let i = row * NATIVE_WIDTH + col;
+    if rot.is_landscape() {
+        NATIVE_WIDTH * NATIVE_HEIGHT - 1 - i
+    } else {
+        i
+    }
+}
+
 #[test]
 fn pager_frame_matches_surface_after_flip_when_unrotated_by_hand() {
     let (mut p, fake) = pager();
-    assert_eq!(p.rotation(), Rotation::R270);
-    let (w, h) = (p.width(), p.height());
-    // A pattern that changes along both axes, so a swapped or mirrored axis shows.
-    for y in 0..h {
-        for x in 0..w {
-            p.pixel(x, y, Color((y * w + x) as u16));
-        }
-    }
-    p.flip().unwrap();
+    for rot in ROTATIONS {
+        p.set_rotation(rot);
+        let (w, h) = (p.width(), p.height());
+        // 480×222 pixels have more positions than an RGB565 value can tell apart, so color by x
+        // in one pass and by y in the other: together they pin down every pixel.
+        for by_x in [true, false] {
+            if by_x {
+                for x in 0..w {
+                    p.vline(x, 0, h, Color(x as u16));
+                }
+            } else {
+                for y in 0..h {
+                    p.hline(0, y, w, Color(y as u16));
+                }
+            }
+            p.flip().unwrap();
 
-    let surface: Vec<u16> = fake
-        .surface()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&b| u16::from_le_bytes(b))
-        .collect();
-    assert_eq!(surface.len(), NATIVE_WIDTH * NATIVE_HEIGHT);
-    let frame = p.frame();
-    assert_eq!(frame.len(), surface.len());
-    for y in 0..h as usize {
-        for x in 0..w as usize {
-            // At 270°, logical (x, y) is native row 479 - x, column y, and flip reverses the
-            // buffer: native row x, column 221 - y on the surface.
-            let native = x * NATIVE_WIDTH + (NATIVE_WIDTH - 1 - y);
-            assert_eq!(frame[y * w as usize + x], surface[native], "({x}, {y})");
+            let surface: Vec<u16> = fake
+                .surface()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| u16::from_le_bytes(b))
+                .collect();
+            let frame = p.frame();
+            assert_eq!(frame.len(), surface.len(), "{rot:?}");
+            for y in 0..h as usize {
+                for x in 0..w as usize {
+                    let want = if by_x { x } else { y } as u16;
+                    let got = frame[y * w as usize + x];
+                    assert_eq!(got, want, "{rot:?} frame at ({x}, {y})");
+                    assert_eq!(
+                        surface[surface_index(rot, x, y)],
+                        got,
+                        "{rot:?} surface at ({x}, {y})"
+                    );
+                }
+            }
         }
     }
 }
