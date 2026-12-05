@@ -8,11 +8,16 @@
 //! # Dropped events
 //!
 //! When the kernel's buffer for the reader overflows, as when the app is busy, it drops events
-//! and reports `SYN_DROPPED`. The reader then recovers as libevdev does: it discards events up to
-//! and including the next `SYN_REPORT` (the rest of a broken packet), reads the buttons' real
-//! state with the `EVIOCGKEY` ioctl, and for each button whose state differs from the held set,
-//! queues a press or release and marks it pressed or released, as if the event had arrived. If the
-//! ioctl fails, the held set stays as it was.
+//! and reports `SYN_DROPPED`. The reader then recovers as libevdev does. It sets aside the events
+//! up to the next `SYN_REPORT` (the rest of a broken packet), then reads the buttons' real state
+//! with the `EVIOCGKEY` ioctl. For each button whose state differs from the held set, it queues
+//! a press or release and marks it pressed or released, as if the event had arrived. The broken
+//! packet is discarded, and so are the button events that came with it in the same read: they
+//! happened before the ioctl, so the state it read includes them. A press and release that both
+//! fall in that stretch leave no event.
+//!
+//! If the ioctl fails, as on a source that isn't an evdev device, the events set aside are applied
+//! after all, and input carries on as pagerctl.py's does.
 //!
 //! This differs from pagerctl.py, which ignores `SYN_DROPPED`: there, a button whose release was
 //! dropped stays held until it is pressed and released again
@@ -162,30 +167,64 @@ struct State {
     events: VecDeque<Event>,
     /// The reader has stopped, or there never was one: no more events will come.
     closed: bool,
-    /// After `SYN_DROPPED`: discarding events up to and including the next `SYN_REPORT`.
-    dropping: bool,
-    /// The held buttons may be out of date: the reader is to read the real state.
-    resync: bool,
+    /// After `SYN_DROPPED` and until the next `SYN_REPORT`: the broken packet's events, set
+    /// aside in case the real state can't be read. Keeps the last [`QUEUE_LEN`].
+    broken: Option<VecDeque<RawEvent>>,
 }
 
 impl State {
+    /// Applies the events of one read. Each goes through [`apply`](Self::apply), as in
+    /// pagerctl.py, except around dropped events, which pagerctl.py ignores (see
+    /// [Dropped events](self#dropped-events)): `key_state` reads the buttons' real state, and
+    /// `ms` is the time now.
+    fn apply_read(
+        &mut self,
+        events: impl Iterator<Item = RawEvent>,
+        key_state: &mut dyn FnMut() -> io::Result<Buttons>,
+        ms: &dyn Fn() -> u64,
+    ) {
+        // The rest of the read happened before the ioctl, so the state it read includes its
+        // button events.
+        let mut covered = false;
+        for ev in events {
+            if ev.kind == EV_SYN && ev.code == SYN_DROPPED {
+                // A drop inside a broken packet extends it.
+                self.broken.get_or_insert_default();
+                continue;
+            }
+            if let Some(broken) = &mut self.broken {
+                if ev.kind == EV_SYN && ev.code == SYN_REPORT {
+                    let broken = self.broken.take().unwrap_or_default();
+                    match key_state() {
+                        Ok(now) => {
+                            self.resync(now, ms());
+                            covered = true;
+                        }
+                        Err(_) => {
+                            for ev in broken {
+                                self.apply(ev, ms());
+                            }
+                        }
+                    }
+                } else {
+                    if broken.len() == QUEUE_LEN {
+                        broken.pop_front();
+                    }
+                    broken.push_back(ev);
+                }
+                continue;
+            }
+            if covered && ev.kind == EV_KEY {
+                continue;
+            }
+            // Per event, as pagerctl.py calls get_ticks() per event.
+            self.apply(ev, ms());
+        }
+    }
+
     /// Applies one raw event, as pagerctl.py's `_input_loop` does: only `EV_KEY` events for
     /// mapped buttons, value 1 a press, 0 a release, anything else (2 is autorepeat) ignored.
-    ///
-    /// Unlike pagerctl.py, `SYN_DROPPED` starts discarding events up to and including the next
-    /// `SYN_REPORT`, which then calls for a resync (see [Dropped events](self#dropped-events)).
     fn apply(&mut self, ev: RawEvent, ms: u64) {
-        if ev.kind == EV_SYN && ev.code == SYN_DROPPED {
-            self.dropping = true;
-            return;
-        }
-        if self.dropping {
-            if ev.kind == EV_SYN && ev.code == SYN_REPORT {
-                self.dropping = false;
-                self.resync = true;
-            }
-            return;
-        }
         if ev.kind != EV_KEY {
             return;
         }
@@ -524,9 +563,10 @@ fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
 /// Waiting in `poll` on both, rather than in a blocking `read`, lets [`Input::stop`] end the
 /// thread without closing a file descriptor another thread is reading.
 ///
-/// After dropped events, the held buttons are read with `key_state` once the whole read has been
-/// applied: its events happened before the ioctl, so the state read includes them, and the
-/// kernel discards the key events still in its buffer that the state includes.
+/// After dropped events, `key_state` reads the held buttons as soon as the broken packet ends,
+/// with the state locked so that no other thread sees the held set before it is put right. The
+/// ioctl doesn't block. The kernel then discards the key events still in its buffer, which the
+/// state includes.
 fn read_loop(mut source: File, mut key_state: KeyState, wake: &PipeReader, shared: &Shared) {
     let mut buf = [0u8; EVENT_SIZE * 16];
     // A partial event carried to the next read. evdev never splits events; a pipe may.
@@ -574,16 +614,11 @@ fn read_loop(mut source: File, mut key_state: KeyState, wake: &PipeReader, share
         pending.extend_from_slice(&buf[..len]);
         let whole = pending.len() - pending.len() % EVENT_SIZE;
         if whole > 0 {
-            let mut state = shared.state();
-            for ev in RawEvent::decode_all(&pending[..whole]) {
-                // Per event, as pagerctl.py calls get_ticks() per event.
-                state.apply(ev, shared.ms());
-            }
-            let resync = std::mem::take(&mut state.resync);
-            drop(state);
-            if resync && let Ok(now) = key_state(source.as_fd()) {
-                shared.state().resync(now, shared.ms());
-            }
+            shared.state().apply_read(
+                RawEvent::decode_all(&pending[..whole]),
+                &mut || key_state(source.as_fd()),
+                &|| shared.ms(),
+            );
             shared.changed.notify_all();
             pending.drain(..whole);
         }
@@ -946,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn events_read_with_the_drop_are_applied_before_the_resync() {
+    fn button_events_read_with_the_drop_are_covered_by_the_key_state() {
         // The key state includes the UP press read in the same batch: one press, not two.
         let input = fed_with_state(
             &[
@@ -963,9 +998,53 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_key_state_read_leaves_held_alone() {
-        // A pipe is no evdev device, so the real EVIOCGKEY fails (ENOTTY). The broken packet is
-        // still discarded, and events after it apply.
+    fn recovered_events_come_before_later_ones() {
+        // A's release is dropped, then B is pressed: A's release is queued first.
+        let input = fed_with_state(
+            &[
+                key(A, 1),
+                syn(SYN_DROPPED),
+                syn(SYN_REPORT),
+                key(B, 1),
+                syn(SYN_REPORT),
+            ]
+            .concat(),
+            Buttons::B,
+        );
+        assert_eq!(
+            queued(&input),
+            [
+                (Buttons::A, EventKind::Press),
+                (Buttons::A, EventKind::Release),
+                (Buttons::B, EventKind::Press)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_second_drop_in_the_same_read_resyncs_again() {
+        let (input, mut tx, calls) = piped_with_state(Buttons::A);
+        let bytes = [
+            syn(SYN_DROPPED),
+            syn(SYN_REPORT),
+            key(A, 1),
+            syn(SYN_DROPPED),
+            key(B, 1),
+            syn(SYN_REPORT),
+        ]
+        .concat();
+        tx.write_all(&bytes).unwrap();
+        drop(tx);
+        input.wait_closed();
+        assert_eq!(*calls.lock().unwrap(), 2);
+        assert_eq!(input.poll().held, Buttons::A);
+        assert_eq!(queued(&input), [(Buttons::A, EventKind::Press)]);
+    }
+
+    #[test]
+    fn a_failed_key_state_read_applies_the_events_as_pagerctl_py() {
+        // A pipe is no evdev device, so the real EVIOCGKEY fails (ENOTTY). The broken packet's
+        // events are applied after all, and so are those after it.
         let input = fed(&[
             key(A, 1),
             syn(SYN_DROPPED),
@@ -974,11 +1053,12 @@ mod tests {
             key(UP, 1),
         ]
         .concat());
-        assert_eq!(input.poll().held, Buttons::A | Buttons::UP);
+        assert_eq!(input.poll().held, Buttons::UP);
         assert_eq!(
             queued(&input),
             [
                 (Buttons::A, EventKind::Press),
+                (Buttons::A, EventKind::Release),
                 (Buttons::UP, EventKind::Press)
             ]
         );

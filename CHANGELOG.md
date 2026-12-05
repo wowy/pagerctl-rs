@@ -14,10 +14,10 @@ by hand.
 ### Fixed
 
 - A button no longer stays held when the kernel drops its release. When the input buffer
-  overflows (`SYN_DROPPED`), the reader discards the broken packet, reads the buttons' real state
-  with `EVIOCGKEY`, and queues the presses and releases that were lost, as libevdev does. This
-  differs from pagerctl.py, which never recovers
-  ([#6](https://github.com/wowy/pagerctl-rs/issues/6)).
+  overflows (`SYN_DROPPED`), the reader reads the buttons' real state with `EVIOCGKEY` once the
+  broken packet ends, and queues the presses and releases that were lost, as libevdev does. If
+  the state can't be read, input carries on as before. This differs from pagerctl.py, which
+  never recovers ([#6](https://github.com/wowy/pagerctl-rs/issues/6)).
 
 ## [0.1.2] - 2026-12-04
 
