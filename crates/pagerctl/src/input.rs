@@ -5,14 +5,23 @@
 //! last 128 press and release events, as pagerctl.py keeps them. An [`InputHandle`] reads the
 //! same queue from another thread.
 //!
-//! Known gap, shared with pagerctl.py: if the kernel drops events (`SYN_DROPPED`) and a release
-//! is among them, that button stays held until it is pressed and released again
+//! # Dropped events
+//!
+//! When the kernel's buffer for the reader overflows, as when the app is busy, it drops events
+//! and reports `SYN_DROPPED`. The reader then recovers as libevdev does: it discards events up to
+//! and including the next `SYN_REPORT` (the rest of a broken packet), reads the buttons' real
+//! state with the `EVIOCGKEY` ioctl, and for each button whose state differs from the held set,
+//! queues a press or release and marks it pressed or released, as if the event had arrived. If the
+//! ioctl fails, the held set stays as it was.
+//!
+//! This differs from pagerctl.py, which ignores `SYN_DROPPED`: there, a button whose release was
+//! dropped stays held until it is pressed and released again
 //! (<https://github.com/wowy/pagerctl-rs/issues/6>).
 
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, PipeReader, PipeWriter, Read};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -26,6 +35,20 @@ pub const EVENT_SIZE: usize = 16;
 
 /// `EV_KEY`, the event type buttons report.
 pub const EV_KEY: u16 = 1;
+
+/// `EV_SYN`, the event type of packet markers.
+const EV_SYN: u16 = 0;
+/// `SYN_REPORT`: the end of a packet.
+const SYN_REPORT: u16 = 0;
+/// `SYN_DROPPED`: the kernel dropped events because the reader's buffer was full.
+const SYN_DROPPED: u16 = 3;
+
+/// `KEY_MAX`, the highest key code; `EVIOCGKEY` fills one bit per code up to it.
+#[cfg(target_os = "linux")]
+const KEY_MAX: usize = 0x2ff;
+/// Size in bytes of the key state bitmap `EVIOCGKEY` fills.
+#[cfg(target_os = "linux")]
+const KEY_BYTES: usize = KEY_MAX / 8 + 1;
 
 /// How many events the queue keeps; older ones are dropped (pagerctl.py's `deque(maxlen=128)`).
 pub const QUEUE_LEN: usize = 128;
@@ -76,19 +99,31 @@ bitflags::bitflags! {
     }
 }
 
+/// `EV_KEY` codes and their buttons, as pagerctl.py's `_KEYMAP`.
+const KEYMAP: [(u16, Buttons); 7] = [
+    (103, Buttons::UP),
+    (108, Buttons::DOWN),
+    (105, Buttons::LEFT),
+    (106, Buttons::RIGHT),
+    (305, Buttons::A),
+    (304, Buttons::B),
+    (116, Buttons::POWER),
+];
+
 impl Buttons {
     /// The button for an `EV_KEY` code, as pagerctl.py's `_KEYMAP`.
     pub fn from_key_code(code: u16) -> Option<Self> {
-        Some(match code {
-            103 => Self::UP,
-            108 => Self::DOWN,
-            105 => Self::LEFT,
-            106 => Self::RIGHT,
-            305 => Self::A,
-            304 => Self::B,
-            116 => Self::POWER,
-            _ => return None,
-        })
+        KEYMAP.iter().find(|&&(c, _)| c == code).map(|&(_, b)| b)
+    }
+
+    /// The buttons held in a key state bitmap as `EVIOCGKEY` fills it: one bit per key code,
+    /// code `n` at bit `n % 8` of byte `n / 8`.
+    #[cfg(target_os = "linux")]
+    fn from_key_bits(bits: &[u8; KEY_BYTES]) -> Self {
+        KEYMAP
+            .iter()
+            .filter(|&&(code, _)| bits[usize::from(code) / 8] & (1 << (code % 8)) != 0)
+            .fold(Self::empty(), |held, &(_, b)| held | b)
     }
 }
 
@@ -99,6 +134,10 @@ pub enum EventKind {
 }
 
 /// A press or release, timestamped in milliseconds since the `Pager` started.
+///
+/// After the kernel drops events, the presses and releases that bring the held buttons back in
+/// line with the device are timestamped when the reader catches up (see
+/// [Dropped events](self#dropped-events)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
     pub button: Buttons,
@@ -123,12 +162,30 @@ struct State {
     events: VecDeque<Event>,
     /// The reader has stopped, or there never was one: no more events will come.
     closed: bool,
+    /// After `SYN_DROPPED`: discarding events up to and including the next `SYN_REPORT`.
+    dropping: bool,
+    /// The held buttons may be out of date: the reader is to read the real state.
+    resync: bool,
 }
 
 impl State {
     /// Applies one raw event, as pagerctl.py's `_input_loop` does: only `EV_KEY` events for
     /// mapped buttons, value 1 a press, 0 a release, anything else (2 is autorepeat) ignored.
+    ///
+    /// Unlike pagerctl.py, `SYN_DROPPED` starts discarding events up to and including the next
+    /// `SYN_REPORT`, which then calls for a resync (see [Dropped events](self#dropped-events)).
     fn apply(&mut self, ev: RawEvent, ms: u64) {
+        if ev.kind == EV_SYN && ev.code == SYN_DROPPED {
+            self.dropping = true;
+            return;
+        }
+        if self.dropping {
+            if ev.kind == EV_SYN && ev.code == SYN_REPORT {
+                self.dropping = false;
+                self.resync = true;
+            }
+            return;
+        }
         if ev.kind != EV_KEY {
             return;
         }
@@ -136,23 +193,71 @@ impl State {
             return;
         };
         let kind = match ev.value {
-            1 => {
-                self.buttons.held |= button;
-                self.buttons.pressed |= button;
-                EventKind::Press
-            }
-            0 => {
-                self.buttons.held -= button;
-                self.buttons.released |= button;
-                EventKind::Release
-            }
+            1 => EventKind::Press,
+            0 => EventKind::Release,
             _ => return,
         };
+        self.record(button, kind, ms);
+    }
+
+    /// Records a press or release: the held, pressed and released sets, and the queue.
+    fn record(&mut self, button: Buttons, kind: EventKind, ms: u64) {
+        match kind {
+            EventKind::Press => {
+                self.buttons.held |= button;
+                self.buttons.pressed |= button;
+            }
+            EventKind::Release => {
+                self.buttons.held -= button;
+                self.buttons.released |= button;
+            }
+        }
         if self.events.len() == QUEUE_LEN {
             self.events.pop_front();
         }
         self.events.push_back(Event { button, kind, ms });
     }
+
+    /// Brings the held buttons in line with `now`, the device's real state, recording a press or
+    /// release for each button that differs, in bit order.
+    fn resync(&mut self, now: Buttons, ms: u64) {
+        for button in (self.buttons.held ^ now).iter() {
+            let kind = if now.contains(button) {
+                EventKind::Press
+            } else {
+                EventKind::Release
+            };
+            self.record(button, kind, ms);
+        }
+    }
+}
+
+/// Reads which buttons are held now from the input source; [`read_key_state`] on the device.
+type KeyState = Box<dyn FnMut(BorrowedFd<'_>) -> io::Result<Buttons> + Send>;
+
+/// Reads which buttons are held now with the `EVIOCGKEY` ioctl. Fails on a source that isn't
+/// an evdev device, such as a pipe.
+#[cfg(target_os = "linux")]
+fn read_key_state(fd: BorrowedFd<'_>) -> io::Result<Buttons> {
+    let mut bits = [0u8; KEY_BYTES];
+    // SAFETY: EVIOCGKEY(KEY_BYTES) writes at most KEY_BYTES bytes to `bits`, which is that long
+    // and lives for the duration of the call.
+    if unsafe { libc::ioctl(fd.as_raw_fd(), eviocgkey(), bits.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Buttons::from_key_bits(&bits))
+}
+
+/// `EVIOCGKEY(KEY_BYTES)`. libc computes the direction bits, which differ on MIPS.
+#[cfg(target_os = "linux")]
+const fn eviocgkey() -> libc::Ioctl {
+    libc::_IOR::<[u8; KEY_BYTES]>(b'E' as u32, 0x18)
+}
+
+/// No evdev outside Linux.
+#[cfg(not(target_os = "linux"))]
+fn read_key_state(_fd: BorrowedFd<'_>) -> io::Result<Buttons> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[derive(Debug)]
@@ -274,12 +379,17 @@ impl Input {
     /// the thread cannot start, input is closed from the start: no events, as with pagerctl.py's
     /// fake mode.
     pub fn new(start: Instant, source: Option<OwnedFd>) -> Self {
+        Self::with_key_state(start, source, Box::new(read_key_state))
+    }
+
+    /// As [`new`](Self::new), reading the held buttons with `key_state` after dropped events.
+    fn with_key_state(start: Instant, source: Option<OwnedFd>, key_state: KeyState) -> Self {
         let shared = Arc::new(Shared {
             start,
             state: Mutex::default(),
             changed: Condvar::new(),
         });
-        let reader = source.and_then(|src| Reader::spawn(src, Arc::clone(&shared)).ok());
+        let reader = source.and_then(|src| Reader::spawn(src, key_state, Arc::clone(&shared)).ok());
         if reader.is_none() {
             shared.close();
         }
@@ -374,7 +484,7 @@ impl Drop for Input {
 }
 
 impl Reader {
-    fn spawn(source: OwnedFd, shared: Arc<Shared>) -> io::Result<Self> {
+    fn spawn(source: OwnedFd, key_state: KeyState, shared: Arc<Shared>) -> io::Result<Self> {
         set_nonblocking(&source)?;
         let (wake_rx, wake) = io::pipe()?;
         let thread = std::thread::Builder::new()
@@ -383,7 +493,7 @@ impl Reader {
                 // Closes input however the loop ends, unwinding included, so `wait_button`
                 // never waits on a reader that is gone.
                 let _close = CloseOnDrop(&shared);
-                read_loop(File::from(source), &wake_rx, &shared);
+                read_loop(File::from(source), key_state, &wake_rx, &shared);
             })?;
         Ok(Self { wake, thread })
     }
@@ -413,7 +523,11 @@ fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
 ///
 /// Waiting in `poll` on both, rather than in a blocking `read`, lets [`Input::stop`] end the
 /// thread without closing a file descriptor another thread is reading.
-fn read_loop(mut source: File, wake: &PipeReader, shared: &Shared) {
+///
+/// After dropped events, the held buttons are read with `key_state` once the whole read has been
+/// applied: its events happened before the ioctl, so the state read includes them, and the
+/// kernel discards the key events still in its buffer that the state includes.
+fn read_loop(mut source: File, mut key_state: KeyState, wake: &PipeReader, shared: &Shared) {
     let mut buf = [0u8; EVENT_SIZE * 16];
     // A partial event carried to the next read. evdev never splits events; a pipe may.
     let mut pending: Vec<u8> = Vec::with_capacity(EVENT_SIZE);
@@ -465,7 +579,11 @@ fn read_loop(mut source: File, wake: &PipeReader, shared: &Shared) {
                 // Per event, as pagerctl.py calls get_ticks() per event.
                 state.apply(ev, shared.ms());
             }
+            let resync = std::mem::take(&mut state.resync);
             drop(state);
+            if resync && let Ok(now) = key_state(source.as_fd()) {
+                shared.state().resync(now, shared.ms());
+            }
             shared.changed.notify_all();
             pending.drain(..whole);
         }
@@ -736,6 +854,192 @@ mod tests {
         }
         input.stop();
         drop(tx);
+    }
+
+    fn syn(code: u16) -> [u8; EVENT_SIZE] {
+        encode(RawEvent {
+            sec: 0,
+            usec: 0,
+            kind: EV_SYN,
+            code,
+            value: 0,
+        })
+    }
+
+    /// An input reading a pipe whose key state, after dropped events, is `held`, and a count of
+    /// the times the reader asked for it.
+    fn piped_with_state(held: Buttons) -> (Input, PipeWriter, Arc<Mutex<u32>>) {
+        let (rx, tx) = io::pipe().unwrap();
+        let calls = Arc::new(Mutex::new(0));
+        let counted = Arc::clone(&calls);
+        let key_state: KeyState = Box::new(move |_| {
+            *counted.lock().unwrap() += 1;
+            Ok(held)
+        });
+        let input = Input::with_key_state(Instant::now(), Some(OwnedFd::from(rx)), key_state);
+        (input, tx, calls)
+    }
+
+    /// Feeds `bytes` in one write (one read, so one batch for the reader) to an input whose key
+    /// state is `held`, closes the pipe, and waits for the reader to finish.
+    fn fed_with_state(bytes: &[u8], held: Buttons) -> Input {
+        assert!(bytes.len() <= EVENT_SIZE * 16, "more than one read");
+        let (input, mut tx, _) = piped_with_state(held);
+        tx.write_all(bytes).unwrap();
+        drop(tx);
+        input.wait_closed();
+        input
+    }
+
+    fn queued(input: &Input) -> Vec<(Buttons, EventKind)> {
+        std::iter::from_fn(|| input.next_event())
+            .map(|e| (e.button, e.kind))
+            .collect()
+    }
+
+    #[test]
+    fn dropped_release_is_recovered_from_the_key_state() {
+        // A is held; the kernel drops its release. B's press is in the broken packet.
+        let input = fed_with_state(
+            &[key(A, 1), syn(SYN_DROPPED), key(B, 1), syn(SYN_REPORT)].concat(),
+            Buttons::empty(),
+        );
+        assert_eq!(
+            input.poll(),
+            ButtonState {
+                held: Buttons::empty(),
+                pressed: Buttons::A,
+                released: Buttons::A,
+            }
+        );
+        assert_eq!(
+            queued(&input),
+            [
+                (Buttons::A, EventKind::Press),
+                (Buttons::A, EventKind::Release)
+            ]
+        );
+    }
+
+    #[test]
+    fn dropped_press_is_recovered_from_the_key_state() {
+        let input = fed_with_state(
+            &[syn(SYN_DROPPED), syn(SYN_REPORT)].concat(),
+            Buttons::B | Buttons::UP,
+        );
+        assert_eq!(
+            input.poll(),
+            ButtonState {
+                held: Buttons::B | Buttons::UP,
+                pressed: Buttons::B | Buttons::UP,
+                released: Buttons::empty(),
+            }
+        );
+        // In bit order.
+        assert_eq!(
+            queued(&input),
+            [
+                (Buttons::UP, EventKind::Press),
+                (Buttons::B, EventKind::Press)
+            ]
+        );
+    }
+
+    #[test]
+    fn events_read_with_the_drop_are_applied_before_the_resync() {
+        // The key state includes the UP press read in the same batch: one press, not two.
+        let input = fed_with_state(
+            &[
+                syn(SYN_DROPPED),
+                syn(SYN_REPORT),
+                key(UP, 1),
+                syn(SYN_REPORT),
+            ]
+            .concat(),
+            Buttons::UP,
+        );
+        assert_eq!(input.poll().held, Buttons::UP);
+        assert_eq!(queued(&input), [(Buttons::UP, EventKind::Press)]);
+    }
+
+    #[test]
+    fn a_failed_key_state_read_leaves_held_alone() {
+        // A pipe is no evdev device, so the real EVIOCGKEY fails (ENOTTY). The broken packet is
+        // still discarded, and events after it apply.
+        let input = fed(&[
+            key(A, 1),
+            syn(SYN_DROPPED),
+            key(A, 0),
+            syn(SYN_REPORT),
+            key(UP, 1),
+        ]
+        .concat());
+        assert_eq!(input.poll().held, Buttons::A | Buttons::UP);
+        assert_eq!(
+            queued(&input),
+            [
+                (Buttons::A, EventKind::Press),
+                (Buttons::UP, EventKind::Press)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_broken_packet_split_across_reads_resyncs_once_it_ends() {
+        let (input, mut tx, calls) = piped_with_state(Buttons::empty());
+        tx.write_all(&[key(A, 1), syn(SYN_DROPPED), key(B, 1)].concat())
+            .unwrap();
+        // Wait for the reader to take the first write.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while input.held() != Buttons::A {
+            assert!(
+                Instant::now() < deadline,
+                "reader never read the first write"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            0,
+            "resynced before the packet ended"
+        );
+        tx.write_all(&[key(POWER, 1), syn(SYN_REPORT)].concat())
+            .unwrap();
+        drop(tx);
+        input.wait_closed();
+        assert_eq!(*calls.lock().unwrap(), 1);
+        assert_eq!(input.poll().held, Buttons::empty());
+        assert_eq!(
+            queued(&input),
+            [
+                (Buttons::A, EventKind::Press),
+                (Buttons::A, EventKind::Release)
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn key_bits_map_to_buttons() {
+        let mut bits = [0u8; KEY_BYTES];
+        for code in [305usize, 116, 30, KEY_MAX] {
+            bits[code / 8] |= 1 << (code % 8);
+        }
+        assert_eq!(Buttons::from_key_bits(&bits), Buttons::A | Buttons::POWER);
+        assert_eq!(Buttons::from_key_bits(&[0; KEY_BYTES]), Buttons::empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn eviocgkey_matches_the_kernel_headers() {
+        // _IOC(_IOC_READ, 'E', 0x18, 96): MIPS has a 3-bit direction field with read = 2.
+        let expected: u32 = if cfg!(target_arch = "mips") {
+            0x4060_4518
+        } else {
+            0x8060_4518
+        };
+        assert_eq!(eviocgkey() as u32, expected);
     }
 
     #[test]
