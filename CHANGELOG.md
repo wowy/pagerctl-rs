@@ -11,6 +11,11 @@ by hand.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-04
+
+Three additions to `pagerctl`'s API; nothing existing changes. `pagerctl-assetgen` changes only
+its version.
+
 ### Added
 
 - `Font::text_width` and `Font::line_height` measure text with a `Font` alone, at a given
@@ -55,6 +60,7 @@ and produces the same framebuffer bytes, return values, firmware commands and sy
   that writes the same files byte for byte. It needs FreeType 2.14 or newer.
 - The demo payload, which walks through every feature in eight sections.
 
-[Unreleased]: https://github.com/wowy/pagerctl-rs/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/wowy/pagerctl-rs/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/wowy/pagerctl-rs/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/wowy/pagerctl-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/wowy/pagerctl-rs/releases/tag/v0.1.0
