@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::backend::{Backend, DeviceBackend, FakeBackend};
 use crate::color::Color;
 use crate::geom::Rotation;
-use crate::input::{ButtonState, Buttons, Event, Input};
+use crate::input::{ButtonState, Buttons, Event, Input, InputHandle};
 use crate::rand::Rng;
 use crate::text::DefaultFont;
 use crate::{FRAME_SIZE, NATIVE_HEIGHT, NATIVE_WIDTH};
@@ -125,8 +125,21 @@ impl<B: Backend> Pager<B> {
     ///
     /// Returns no buttons once input has ended with nothing queued: when the backend has no
     /// input, or the device stopped delivering. pagerctl.py would wait forever there instead.
+    ///
+    /// To wait for buttons on a thread other than the one drawing, use [`input`](Self::input),
+    /// and not this as well: the releases this discards never reach the other thread.
     pub fn wait_button(&self) -> Buttons {
         self.input.wait_button()
+    }
+
+    /// A handle onto this Pager's input, for another thread to wait on. It reads the same queue
+    /// as [`get_input_event`](Self::get_input_event), so an event goes to whichever reader takes
+    /// it first; [`wait_button`](Self::wait_button) and
+    /// [`clear_input_events`](Self::clear_input_events) discard events it would have read.
+    ///
+    /// pagerctl.py has no counterpart: it has no threads to hand its queue to.
+    pub fn input(&self) -> InputHandle {
+        self.input.handle()
     }
 
     /// The buttons held now, and those pressed and released since the last call.
