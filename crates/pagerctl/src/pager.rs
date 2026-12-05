@@ -143,6 +143,10 @@ impl<B: Backend> Pager<B> {
     }
 
     /// The buttons held now, and those pressed and released since the last call.
+    ///
+    /// If the kernel drops input events, the held buttons are read back from the device, and any
+    /// press or release that was lost shows up here and in the queue. pagerctl.py doesn't
+    /// recover: see [Dropped events](crate::input#dropped-events).
     pub fn poll_input(&self) -> ButtonState {
         self.input.poll()
     }
@@ -156,7 +160,9 @@ impl<B: Backend> Pager<B> {
         self.input.has_events()
     }
 
-    /// The buttons held now, leaving [`poll_input`](Self::poll_input)'s state alone.
+    /// The buttons held now, leaving [`poll_input`](Self::poll_input)'s state alone. Read back
+    /// from the device if the kernel drops input events (see
+    /// [Dropped events](crate::input#dropped-events)).
     pub fn peek_buttons(&self) -> Buttons {
         self.input.held()
     }
