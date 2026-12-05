@@ -184,6 +184,24 @@ impl<B: Backend> Pager<B> {
         self.rotation.height()
     }
 
+    /// The back buffer as the screen shows it at the current rotation: `width() * height()`
+    /// RGB565 pixels, row-major, 480×222 at `R270`. What the next [`flip`](Self::flip) will
+    /// show, read without writing a frame.
+    ///
+    /// pagerctl.py has no counterpart.
+    pub fn frame(&self) -> Vec<u16> {
+        let (w, h) = (i64::from(self.width()), i64::from(self.height()));
+        let mut frame = Vec::with_capacity(NATIVE_WIDTH * NATIVE_HEIGHT);
+        for y in 0..h {
+            for x in 0..w {
+                // Every logical pixel lands inside the native buffer.
+                let b = self.rotation.box_native(x, y, 1, 1);
+                frame.push(self.back[b.row as usize * NATIVE_WIDTH + b.col as usize]);
+            }
+        }
+        frame
+    }
+
     /// Fills the whole back buffer with `color`.
     pub fn clear(&mut self, color: Color) {
         self.back.fill(color.0);

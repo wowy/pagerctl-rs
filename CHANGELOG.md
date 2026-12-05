@@ -22,6 +22,10 @@ by hand.
   thread can get button presses on another the moment they come. It reads the same queue as
   `get_input_event`, and dropping the `Pager` releases its waiters
   ([#21](https://github.com/wowy/pagerctl-rs/issues/21)).
+- `Pager::frame` returns the back buffer as the screen shows it at the current rotation
+  (480×222 at 270°), so a screenshot tool need not undo the native mapping and `flip`'s
+  reversal itself. It works on any backend and writes nothing
+  ([#22](https://github.com/wowy/pagerctl-rs/issues/22)).
 
 ## [0.1.1] - 2026-12-04
 
