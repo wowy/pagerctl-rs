@@ -65,7 +65,7 @@ pub struct Pager<B: Backend> {
     /// Native 222×480 back buffer, row-major.
     pub(crate) back: Vec<u16>,
     /// Scratch space for the frame [`flip`](Self::flip) writes.
-    frame: Vec<u8>,
+    flip_buf: Vec<u8>,
     rotation: Rotation,
     own_takeover: bool,
     pub(crate) default_font: DefaultFont,
@@ -97,7 +97,7 @@ impl<B: Backend> Pager<B> {
         Ok(Self {
             backend,
             back: vec![0; NATIVE_WIDTH * NATIVE_HEIGHT],
-            frame: Vec::with_capacity(FRAME_SIZE),
+            flip_buf: Vec::with_capacity(FRAME_SIZE),
             rotation: Rotation::default(),
             own_takeover,
             default_font: DefaultFont::default(),
@@ -184,6 +184,25 @@ impl<B: Backend> Pager<B> {
         self.rotation.height()
     }
 
+    /// The back buffer as the screen shows it at the current rotation: `width() * height()`
+    /// RGB565 pixels, row-major, 480×222 at `R270`. What the next [`flip`](Self::flip) will
+    /// show, read without writing a frame.
+    ///
+    /// pagerctl.py's nearest counterpart, `screenshot`, is a stub that returns -1; its README
+    /// says to read `/dev/fb0` instead. This reads the back buffer, so it works on any backend.
+    pub fn frame(&self) -> Vec<u16> {
+        let (w, h) = (i64::from(self.width()), i64::from(self.height()));
+        let mut frame = Vec::with_capacity(NATIVE_WIDTH * NATIVE_HEIGHT);
+        for y in 0..h {
+            for x in 0..w {
+                // Every logical pixel lands inside the native buffer.
+                let b = self.rotation.box_native(x, y, 1, 1);
+                frame.push(self.back[b.row as usize * NATIVE_WIDTH + b.col as usize]);
+            }
+        }
+        frame
+    }
+
     /// Fills the whole back buffer with `color`.
     pub fn clear(&mut self, color: Color) {
         self.back.fill(color.0);
@@ -194,15 +213,15 @@ impl<B: Backend> Pager<B> {
     /// In landscape the frame is written reversed (a 180° turn) to correct for how the panel is
     /// mounted; portrait is written as is.
     pub fn flip(&mut self) -> io::Result<()> {
-        self.frame.clear();
+        self.flip_buf.clear();
         if self.rotation.is_landscape() {
-            self.frame
+            self.flip_buf
                 .extend(self.back.iter().rev().flat_map(|px| px.to_le_bytes()));
         } else {
-            self.frame
+            self.flip_buf
                 .extend(self.back.iter().flat_map(|px| px.to_le_bytes()));
         }
-        self.backend.write_frame(&self.frame)
+        self.backend.write_frame(&self.flip_buf)
     }
 }
 
