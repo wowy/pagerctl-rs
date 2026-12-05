@@ -1,6 +1,6 @@
 [package]
 name = "pagerctl"
-version = "0.1.1"
+version = "0.1.2"
 description = "Graphics, input and hardware library for the WiFi Pineapple Pager (Rust port of pagerctl.py)"
 edition.workspace = true
 rust-version.workspace = true
