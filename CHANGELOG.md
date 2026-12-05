@@ -11,6 +11,11 @@ by hand.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-05
+
+A fix to `pagerctl`'s input; the API doesn't change. `pagerctl-assetgen` changes only its
+version.
+
 ### Fixed
 
 - A button no longer stays held when the kernel drops its release. When the input buffer
@@ -68,7 +73,8 @@ and produces the same framebuffer bytes, return values, firmware commands and sy
   that writes the same files byte for byte. It needs FreeType 2.14 or newer.
 - The demo payload, which walks through every feature in eight sections.
 
-[Unreleased]: https://github.com/wowy/pagerctl-rs/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/wowy/pagerctl-rs/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/wowy/pagerctl-rs/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/wowy/pagerctl-rs/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/wowy/pagerctl-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/wowy/pagerctl-rs/releases/tag/v0.1.0
