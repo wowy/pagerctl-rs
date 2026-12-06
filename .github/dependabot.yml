@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # The whole workspace shares one Cargo.lock at the root.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+
+  # "/" covers .github/workflows; the composite action has to be listed itself.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/device-build
+    schedule:
+      interval: weekly

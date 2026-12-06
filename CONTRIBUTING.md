@@ -146,6 +146,11 @@ overrides, then a working `python3 -m ziglang`, then `zig` on `PATH`. On macOS, 
   composite action `.github/actions/device-build`, shared by `ci.yml`'s `device` job and
   `release.yml`. Change it there, so the two can't drift. It stays a composite action, not a
   reusable workflow, because branch protection requires the check by the name `device`.
+- Dependabot (`.github/dependabot.yml`) opens weekly PRs for the cargo dependencies and for the
+  actions in both `.github/workflows` and `.github/actions/device-build`, keeping the SHA pins
+  and their version comments. It can't track `dtolnay/rust-toolchain`'s untagged `master`: if
+  it moves that pin, fix the `master (date)` comment by hand in its PR. The nightly and Zig
+  pins in `tools/toolchain.env` stay manual.
 
 ## Releasing
 
