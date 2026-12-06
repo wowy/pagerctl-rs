@@ -148,9 +148,9 @@ overrides, then a working `python3 -m ziglang`, then `zig` on `PATH`. On macOS, 
   reusable workflow, because branch protection requires the check by the name `device`.
 - Dependabot (`.github/dependabot.yml`) opens weekly PRs for the cargo dependencies and for the
   actions in both `.github/workflows` and `.github/actions/device-build`, keeping the SHA pins
-  and their version comments. It can't track `dtolnay/rust-toolchain`'s untagged `master`: if
-  it moves that pin, fix the `master (date)` comment by hand in its PR. The nightly and Zig
-  pins in `tools/toolchain.env` stay manual.
+  and their version comments. It moves `dtolnay/rust-toolchain`'s untagged pin to the latest
+  `master` commit but leaves the comment alone, so update the date in `master (date)` by hand
+  in its PR. The nightly and Zig pins in `tools/toolchain.env` stay manual.
 
 ## Releasing
 
