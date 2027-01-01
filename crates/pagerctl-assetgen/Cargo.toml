@@ -15,7 +15,7 @@ include = ["src/**", "README.md", "LICENSE"]
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 # The system FreeType, found by pkg-config: it must be 2.14 or newer (checked at run time).
-freetype-rs = "0.38.0"
+freetype-rs = "0.39.0"
 # The formats Pillow opens that have pure-Rust decoders: build_assets.py takes any image Pillow
 # can read, whatever its extension.
 image = { version = "0.25.10", default-features = false, features = [
